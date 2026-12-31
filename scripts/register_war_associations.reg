@@ -1,0 +1,97 @@
+Windows Registry Editor Version 5.00
+
+; Win-Android Runtime (WAR) - Per-user file associations for Android packages
+; Associates .apk, .xapk, .apks, and .apkm with WAR.exe under HKEY_CURRENT_USER
+; (no administrator privileges required).
+;
+; If you move WAR to a different folder (for example %LOCALAPPDATA%\Programs\WAR\WAR.exe),
+; update every WAR.exe path below before importing (keep double backslashes \\).
+
+[HKEY_CURRENT_USER\Software\Classes\WAR.APK]
+@="Android Application Package"
+"FriendlyTypeName"="Android Application Package (WAR)"
+
+[HKEY_CURRENT_USER\Software\Classes\WAR.APK\DefaultIcon]
+@="\"H:\\Win-android Runtime (WAR)\\dist\\WAR\\WAR.exe\",0"
+
+[HKEY_CURRENT_USER\Software\Classes\WAR.APK\shell\open]
+"FriendlyAppName"="Win-Android Runtime (WAR)"
+
+[HKEY_CURRENT_USER\Software\Classes\WAR.APK\shell\open\command]
+@="\"H:\\Win-android Runtime (WAR)\\dist\\WAR\\WAR.exe\" \"%1\""
+
+[HKEY_CURRENT_USER\Software\Classes\WAR.XAPK]
+@="Android XAPK Bundle"
+"FriendlyTypeName"="Android XAPK Bundle (WAR)"
+
+[HKEY_CURRENT_USER\Software\Classes\WAR.XAPK\DefaultIcon]
+@="\"H:\\Win-android Runtime (WAR)\\dist\\WAR\\WAR.exe\",0"
+
+[HKEY_CURRENT_USER\Software\Classes\WAR.XAPK\shell\open]
+"FriendlyAppName"="Win-Android Runtime (WAR)"
+
+[HKEY_CURRENT_USER\Software\Classes\WAR.XAPK\shell\open\command]
+@="\"H:\\Win-android Runtime (WAR)\\dist\\WAR\\WAR.exe\" \"%1\""
+
+[HKEY_CURRENT_USER\Software\Classes\WAR.APKS]
+@="Android Split APK Set"
+"FriendlyTypeName"="Android Split APK Set (WAR)"
+
+[HKEY_CURRENT_USER\Software\Classes\WAR.APKS\DefaultIcon]
+@="\"H:\\Win-android Runtime (WAR)\\dist\\WAR\\WAR.exe\",0"
+
+[HKEY_CURRENT_USER\Software\Classes\WAR.APKS\shell\open]
+"FriendlyAppName"="Win-Android Runtime (WAR)"
+
+[HKEY_CURRENT_USER\Software\Classes\WAR.APKS\shell\open\command]
+@="\"H:\\Win-android Runtime (WAR)\\dist\\WAR\\WAR.exe\" \"%1\""
+
+[HKEY_CURRENT_USER\Software\Classes\WAR.APKM]
+@="Android Split APK Bundle"
+"FriendlyTypeName"="Android Split APK Bundle (WAR)"
+
+[HKEY_CURRENT_USER\Software\Classes\WAR.APKM\DefaultIcon]
+@="\"H:\\Win-android Runtime (WAR)\\dist\\WAR\\WAR.exe\",0"
+
+[HKEY_CURRENT_USER\Software\Classes\WAR.APKM\shell\open]
+"FriendlyAppName"="Win-Android Runtime (WAR)"
+
+[HKEY_CURRENT_USER\Software\Classes\WAR.APKM\shell\open\command]
+@="\"H:\\Win-android Runtime (WAR)\\dist\\WAR\\WAR.exe\" \"%1\""
+
+[HKEY_CURRENT_USER\Software\Classes\.apk]
+@="WAR.APK"
+
+[HKEY_CURRENT_USER\Software\Classes\.apk\OpenWithProgids]
+"WAR.APK"=hex(0):
+
+[HKEY_CURRENT_USER\Software\Classes\.xapk]
+@="WAR.XAPK"
+
+[HKEY_CURRENT_USER\Software\Classes\.xapk\OpenWithProgids]
+"WAR.XAPK"=hex(0):
+
+[HKEY_CURRENT_USER\Software\Classes\.apks]
+@="WAR.APKS"
+
+[HKEY_CURRENT_USER\Software\Classes\.apks\OpenWithProgids]
+"WAR.APKS"=hex(0):
+
+[HKEY_CURRENT_USER\Software\Classes\.apkm]
+@="WAR.APKM"
+
+[HKEY_CURRENT_USER\Software\Classes\.apkm\OpenWithProgids]
+"WAR.APKM"=hex(0):
+
+[HKEY_CURRENT_USER\Software\WAR\Capabilities]
+"ApplicationName"="Win-Android Runtime (WAR)"
+"ApplicationDescription"="Installs and launches Android APK, XAPK, APKS, and APKM files locally."
+
+[HKEY_CURRENT_USER\Software\WAR\Capabilities\FileAssociations]
+".apk"="WAR.APK"
+".xapk"="WAR.XAPK"
+".apks"="WAR.APKS"
+".apkm"="WAR.APKM"
+
+[HKEY_CURRENT_USER\Software\RegisteredApplications]
+"Win-Android Runtime (WAR)"="Software\\WAR\\Capabilities"

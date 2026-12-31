@@ -1,0 +1,29 @@
+# Build outputs
+dist/
+src/WAR.Core/bin/
+src/WAR.Core/obj/
+src/WAR.Uninstaller/bin/
+src/WAR.Uninstaller/obj/
+tests/bin/
+tests/obj/
+__pycache__/
+*.pyc
+*.pyo
+*.pdb
+*.log
+
+# External non-redistributable runtime (PolyForm Noncommercial 1.0.0)
+# Never commit Tinydroid binaries or images to the WAR repository.
+Android.engine/
+runtime/tinydroid/
+runtime/tinydroid-*/
+tinydroid*.exe
+tinydroid*.zip
+
+# Test / user APKs and local data
+*.apk
+*.xapk
+*.apks
+*.apkm
+storage/
+image/

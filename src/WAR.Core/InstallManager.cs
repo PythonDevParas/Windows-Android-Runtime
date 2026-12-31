@@ -1,0 +1,448 @@
+using System.Collections.Concurrent;
+using WAR.Core.Models;
+
+namespace WAR.Core;
+
+/// <summary>
+/// Orchestrates the complete APK double-click workflow:
+/// validate -> inspect -> check compatibility & RAM -> start/reuse runtime ->
+/// connect ADB -> install with truthful progress -> resolve & launch -> close UI.
+/// </summary>
+public sealed class InstallManager
+{
+    private readonly RuntimeManager _runtimeManager;
+    private readonly APKHandler _apkHandler;
+    private readonly Logger _logger;
+    private readonly AppIntegrationManager? _appIntegration;
+    private readonly ConcurrentQueue<string> _queue = new();
+
+    public InstallManager(
+        RuntimeManager runtimeManager,
+        APKHandler apkHandler,
+        Logger logger,
+        AppIntegrationManager? appIntegration = null)
+    {
+        _runtimeManager = runtimeManager;
+        _apkHandler = apkHandler;
+        _logger = logger;
+        _appIntegration = appIntegration;
+    }
+
+    public void Enqueue(string apkPath) => _queue.Enqueue(apkPath);
+
+    public bool TryDequeue(out string? apkPath) => _queue.TryDequeue(out apkPath);
+
+    public async Task<OperationResult> InstallAndLaunchAsync(
+        string apkPath,
+        bool autoLaunch,
+        Func<IpcStatusMessage, Task> reportStatus,
+        CancellationToken cancellationToken)
+    {
+        var fileName = Path.GetFileName(apkPath ?? string.Empty);
+        var runtime = _runtimeManager.ActiveRuntime;
+        string? warningBanner = null;
+        PreparedInstallPackage? prepared = null;
+
+        try
+        {
+            await reportStatus(new IpcStatusMessage
+            {
+                Operation = "install",
+                File = fileName,
+                Status = "starting",
+                Progress = null,
+                Message = "Starting WAR...",
+                CanCancel = true
+            });
+
+            cancellationToken.ThrowIfCancellationRequested();
+
+            // 1. Inspect and validate untrusted APK (or extract split bundle / discover sibling splits).
+            var isBundle = SplitBundleHandler.IsBundleExtension(apkPath);
+            await reportStatus(new IpcStatusMessage
+            {
+                Operation = "install",
+                File = fileName,
+                Status = "checking",
+                Progress = null,
+                Message = isBundle
+                    ? "Extracting and validating split bundle..."
+                    : "Validating APK integrity and metadata...",
+                CanCancel = true
+            });
+
+            // Run preflight & SHA-256 hashing asynchronously with live progress and instant cancel.
+            NativeBridge.war_apk_preflight_reset_cancel();
+            using var preflightCancelReg = cancellationToken.Register(NativeBridge.war_apk_preflight_request_cancel);
+
+            int lastHashPct = -1;
+            Action<ulong, ulong> hashProgress = (done, total) =>
+            {
+                if (total == 0) return;
+                int pct = (int)Math.Clamp((done * 100UL) / total, 0UL, 99UL);
+                if (pct != lastHashPct)
+                {
+                    lastHashPct = pct;
+                    _ = reportStatus(new IpcStatusMessage
+                    {
+                        Operation = "install",
+                        File = fileName,
+                        Status = "checking",
+                        Progress = pct,
+                        Message = $"Validating APK integrity ({pct}%)...",
+                        CanCancel = true
+                    });
+                }
+            };
+
+            string? prepError;
+            (prepared, prepError) = await Task.Run(
+                () => SplitBundleHandler.PrepareForInstall(
+                    apkPath!, _apkHandler, _logger, onHashProgress: hashProgress, cancellationToken: cancellationToken),
+                CancellationToken.None);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (prepared is null)
+            {
+                if (cancellationToken.IsCancellationRequested)
+                    throw new OperationCanceledException(cancellationToken);
+                return await FailAndReport(
+                    reportStatus,
+                    fileName,
+                    "INVALID_APK",
+                    prepError ?? "Invalid APK file.",
+                    prepError);
+            }
+
+            var apk = prepared.EffectiveApk;
+            _logger.Info("InstallManager",
+                $"Inspected '{apk.FileName}': pkg={apk.PackageName}, app='{apk.ApplicationName}', " +
+                $"ver={apk.VersionName} ({apk.VersionCode}), minSdk={apk.MinSdkVersion?.ToString() ?? "?"}, " +
+                $"abis=[{string.Join(",", apk.SupportedAbis)}], size={apk.FileSizeBytes}B, " +
+                $"splits={prepared.IncludedSplits.Count}, obbs={prepared.ObbFiles.Count}, " +
+                $"sha256={apk.Sha256Hex[..Math.Min(12, apk.Sha256Hex.Length)]}...");
+            SplitBundleHandler.LogSelectedAbiDetails(_logger, apk);
+
+            // 2. Detect runtime.
+            var detection = runtime.DetectRuntime();
+            if (!detection.Found)
+            {
+                return await FailAndReport(
+                    reportStatus,
+                    fileName,
+                    "RUNTIME_MISSING",
+                    detection.ErrorMessage ?? "Android runtime is not installed.",
+                    detection.ErrorMessage);
+            }
+
+            // 3. Check host OS/hardware + APK compatibility.
+            var host = _runtimeManager.QueryHostInfo();
+            var compat = runtime.CheckCompatibility(host, apk);
+            if (compat.Warnings.Count > 0)
+            {
+                warningBanner = compat.Warnings[0];
+                foreach (var w in compat.Warnings) _logger.Warn("InstallManager", w);
+            }
+            if (!compat.IsCompatible)
+            {
+                var firstErr = compat.Errors[0];
+                var tdLog = string.IsNullOrWhiteSpace(detection.DataDirectoryPath)
+                    ? string.Empty
+                    : $" | runtime_log={Path.Combine(detection.DataDirectoryPath, "tinydroid.log")}";
+                return await FailAndReport(
+                    reportStatus,
+                    fileName,
+                    apk.RequiresAbiSplit && apk.SupportedAbis.Count == 0 ? "MISSING_NATIVE_SPLIT" : "INCOMPATIBLE",
+                    firstErr,
+                    string.Join(" | ", compat.Errors) + tdLog,
+                    warningBanner,
+                    apk.ApplicationName);
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+
+            // 4. Start runtime if stopped (reuses existing instance otherwise).
+            await reportStatus(new IpcStatusMessage
+            {
+                Operation = "install",
+                File = apk.FileName,
+                AppName = apk.ApplicationName,
+                Status = "starting_runtime",
+                Progress = null,
+                Message = runtime.IsRuntimeRunning()
+                    ? "Using running Android runtime..."
+                    : "Starting Android runtime...",
+                Warning = warningBanner,
+                CanCancel = true
+            });
+
+            var startResult = await runtime.StartRuntime(cancellationToken);
+            if (!startResult.Success)
+            {
+                return await FailAndReport(
+                    reportStatus,
+                    apk.FileName,
+                    startResult.ErrorCode ?? "RUNTIME_START_FAILED",
+                    startResult.UserMessage ?? "Failed to start Android runtime.",
+                    startResult.DiagnosticDetail,
+                    warningBanner,
+                    apk.ApplicationName);
+            }
+
+            // Keep raw runtime window minimized while WAR Installer displays progress.
+            _appIntegration?.MinimizeRuntimeWindow();
+
+            cancellationToken.ThrowIfCancellationRequested();
+
+            // 5. Connect loopback ADB.
+            await reportStatus(new IpcStatusMessage
+            {
+                Operation = "install",
+                File = apk.FileName,
+                AppName = apk.ApplicationName,
+                Status = "connecting",
+                Progress = null,
+                Message = "Connecting to runtime...",
+                Warning = warningBanner,
+                CanCancel = true
+            });
+
+            var connectResult = await runtime.ConnectADB(cancellationToken);
+            if (!connectResult.Success)
+            {
+                return await FailAndReport(
+                    reportStatus,
+                    apk.FileName,
+                    connectResult.ErrorCode ?? "ADB_CONNECT_FAILED",
+                    connectResult.UserMessage ?? "Could not connect to runtime ADB endpoint.",
+                    connectResult.DiagnosticDetail,
+                    warningBanner,
+                    apk.ApplicationName);
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+
+            // 6. Check if already installed (update vs fresh install message).
+            var existing = await runtime.GetApplicationMetadata(apk.PackageName, cancellationToken);
+            bool isUpdate = existing.Success && existing.Value is not null;
+
+            await reportStatus(new IpcStatusMessage
+            {
+                Operation = "install",
+                File = apk.FileName,
+                AppName = apk.ApplicationName,
+                Status = "installing",
+                Progress = null,
+                Message = prepared.IsSplitInstall
+                    ? (isUpdate ? $"Updating {apk.ApplicationName} ({prepared.ApkPaths.Count} splits)..." : $"Installing {apk.ApplicationName} ({prepared.ApkPaths.Count} splits)...")
+                    : (isUpdate ? $"Updating {apk.ApplicationName}..." : $"Installing {apk.ApplicationName}..."),
+                Warning = warningBanner,
+                CanCancel = true
+            });
+
+            // Synchronous callback wrapper preserves ordering without flooding the pipe.
+            int? lastSent = int.MinValue;
+            var progress = new Progress<int?>(pct =>
+            {
+                if (pct == lastSent) return;
+                lastSent = pct;
+                _ = reportStatus(new IpcStatusMessage
+                {
+                    Operation = "install",
+                    File = apk.FileName,
+                    AppName = apk.ApplicationName,
+                    Status = "installing",
+                    Progress = pct,
+                    Message = pct is null
+                        ? "Finalizing package installation..."
+                        : (prepared.IsSplitInstall
+                            ? (isUpdate ? "Updating split package..." : "Installing split package...")
+                            : (isUpdate ? "Updating package..." : "Installing package...")),
+                    Warning = warningBanner,
+                    CanCancel = pct is not null
+                });
+            });
+
+            var installResult = prepared.IsSplitInstall
+                ? await runtime.InstallSplitAPK(
+                    prepared.ApkPaths,
+                    replaceExisting: true,
+                    progress: progress,
+                    cancellationToken: cancellationToken)
+                : await runtime.InstallAPK(
+                    apk.FilePath,
+                    replaceExisting: true,
+                    progress: progress,
+                    cancellationToken: cancellationToken);
+
+            if (installResult.IsCancelled)
+            {
+                await reportStatus(new IpcStatusMessage
+                {
+                    Operation = "install",
+                    File = apk.FileName,
+                    AppName = apk.ApplicationName,
+                    Status = "cancelled",
+                    Progress = null,
+                    Message = "Installation cancelled.",
+                    CanCancel = false
+                });
+                return installResult;
+            }
+
+            if (!installResult.Success)
+            {
+                return await FailAndReport(
+                    reportStatus,
+                    apk.FileName,
+                    installResult.ErrorCode ?? "INSTALL_FAILED",
+                    installResult.UserMessage ?? "APK installation failed.",
+                    installResult.DiagnosticDetail,
+                    warningBanner,
+                    apk.ApplicationName);
+            }
+
+            // 7. Confirm registered package metadata, save icon, and create Desktop & Start Menu shortcuts.
+            await reportStatus(new IpcStatusMessage
+            {
+                Operation = "install",
+                File = apk.FileName,
+                AppName = apk.ApplicationName,
+                Status = "registering",
+                Progress = null,
+                Message = "Registering application and creating shortcuts...",
+                Warning = warningBanner,
+                CanCancel = false
+            });
+
+            var registered = await runtime.GetApplicationMetadata(apk.PackageName, cancellationToken);
+            // Prefer Android package manager's resolved launcher activity over static AXML parsing
+            // (handles disabled activities and activity-alias entries reliably for games).
+            var resolvedActivity = registered.Value?.LaunchActivity ?? apk.LaunchActivity;
+
+            if (prepared.ObbFiles.Count > 0)
+            {
+                var copied = SplitBundleHandler.CopyObbFilesIfAny(prepared, detection.DataDirectoryPath, _logger);
+                _logger.Info("InstallManager", $"Copied {copied}/{prepared.ObbFiles.Count} OBB file(s) for '{apk.PackageName}'.");
+            }
+
+            SavedAppRecord? savedRecord = null;
+            if (_appIntegration is not null)
+            {
+                var warExe = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "WAR.exe");
+                savedRecord = _appIntegration.SaveAppAndCreateShortcut(
+                    apk with { LaunchActivity = resolvedActivity },
+                    warExe);
+            }
+            AppRegistry.UpsertFromInstall(
+                apk,
+                savedRecord?.IconPath,
+                resolvedActivity,
+                prepared.IsBundle ? "local_bundle" : "local_apk");
+
+            // 8. Launch in branded app window (real live runtime window with app title & icon).
+            if (autoLaunch)
+            {
+                await reportStatus(new IpcStatusMessage
+                {
+                    Operation = "install",
+                    File = apk.FileName,
+                    AppName = apk.ApplicationName,
+                    Status = "launching",
+                    Progress = null,
+                    Message = $"Launching {apk.ApplicationName}...",
+                    Warning = warningBanner,
+                    CanCancel = false
+                });
+
+                _appIntegration?.LaunchWindowBrander(apk.ApplicationName, savedRecord?.IconPath, initialWaitSeconds: 30);
+
+                var launchResult = await runtime.LaunchApplication(apk.PackageName, resolvedActivity, cancellationToken);
+                if (!launchResult.Success)
+                {
+                    _logger.Warn("InstallManager",
+                        $"Installed '{apk.PackageName}' but launch failed: {launchResult.UserMessage} | {launchResult.DiagnosticDetail}");
+                    return await FailAndReport(
+                        reportStatus,
+                        apk.FileName,
+                        launchResult.ErrorCode ?? "LAUNCH_FAILED",
+                        $"Installed {apk.ApplicationName}, but failed to launch it: {launchResult.UserMessage}",
+                        launchResult.DiagnosticDetail,
+                        warningBanner,
+                        apk.ApplicationName);
+                }
+            }
+
+            _logger.Info("InstallManager", $"Completed install+launch workflow for '{apk.PackageName}'.");
+            await reportStatus(new IpcStatusMessage
+            {
+                Operation = "install",
+                File = apk.FileName,
+                AppName = apk.ApplicationName,
+                Status = "completed",
+                Progress = 100,
+                Message = autoLaunch ? $"{apk.ApplicationName} is running." : $"{apk.ApplicationName} installed.",
+                Warning = warningBanner,
+                CanCancel = false
+            });
+
+            return OperationResult.Ok($"{apk.ApplicationName} installed successfully.");
+        }
+        catch (OperationCanceledException)
+        {
+            _logger.Info("InstallManager", $"Installation cancelled for '{fileName}'.");
+            await reportStatus(new IpcStatusMessage
+            {
+                Operation = "install",
+                File = fileName,
+                Status = "cancelled",
+                Progress = null,
+                Message = "Installation cancelled.",
+                CanCancel = false
+            });
+            return OperationResult.Cancelled();
+        }
+        catch (Exception ex)
+        {
+            _logger.Error("InstallManager", $"Unexpected error during installation of '{fileName}'", ex);
+            return await FailAndReport(
+                reportStatus,
+                fileName,
+                "UNEXPECTED_ERROR",
+                "An unexpected error occurred during installation. Diagnostic details were saved to the WAR log.",
+                ex.ToString(),
+                warningBanner);
+        }
+        finally
+        {
+            prepared?.Dispose();
+        }
+    }
+
+    private async Task<OperationResult> FailAndReport(
+        Func<IpcStatusMessage, Task> reportStatus,
+        string fileName,
+        string errorCode,
+        string userMessage,
+        string? diagnosticDetail = null,
+        string? warning = null,
+        string? appName = null)
+    {
+        _logger.Error("InstallManager", $"[{errorCode}] {userMessage}" +
+            (string.IsNullOrEmpty(diagnosticDetail) ? "" : $" | {diagnosticDetail}"));
+
+        await reportStatus(new IpcStatusMessage
+        {
+            Operation = "install",
+            File = fileName,
+            AppName = appName,
+            Status = "failed",
+            Progress = null,
+            Message = userMessage,
+            ErrorCode = errorCode,
+            Warning = warning,
+            CanCancel = false
+        });
+
+        return OperationResult.Fail(errorCode, userMessage, diagnosticDetail);
+    }
+}

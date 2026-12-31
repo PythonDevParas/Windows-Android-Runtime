@@ -1,0 +1,386 @@
+using System.Diagnostics;
+using System.IO.Compression;
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using WAR.Core.Models;
+
+namespace WAR.Core;
+
+public sealed record SavedAppRecord(
+    string PackageName,
+    string ApplicationName,
+    string? LaunchActivity,
+    string? IconPath,
+    string? ShortcutPath,
+    string? StartMenuShortcutPath = null);
+
+public sealed class AppIntegrationManager
+{
+    public const string StartMenuFolderName = "WAR Apps";
+    private const uint ShcneUpdateDir = 0x00001000;
+    private const uint ShcnfPathW = 0x0005;
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern void SHChangeNotify(uint wEventId, uint uFlags, string dwItem1, IntPtr dwItem2);
+
+    private readonly Logger _logger;
+
+    public AppIntegrationManager(Logger logger)
+    {
+        _logger = logger;
+    }
+
+    public static string GetAppsRootDirectory() =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WAR", "apps");
+
+    public static string GetStartMenuAppsDirectory() =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), StartMenuFolderName);
+
+    public static string GetAppDirectory(string packageName) =>
+        Path.Combine(GetAppsRootDirectory(), SanitizeName(packageName));
+
+    public SavedAppRecord SaveAppAndCreateShortcut(ApkMetadata apk, string warExePath, string? launchArgsOverride = null)
+    {
+        var appDir = GetAppDirectory(apk.PackageName);
+        Directory.CreateDirectory(appDir);
+
+        string? icoPath = null;
+        if (!string.IsNullOrWhiteSpace(apk.IconEntryPath) && File.Exists(apk.FilePath))
+        {
+            icoPath = ExtractIconAsIco(apk.FilePath, apk.IconEntryPath, Path.Combine(appDir, "icon.ico"));
+        }
+
+        string? desktopShortcutPath = CreateDesktopShortcut(
+            appName: apk.ApplicationName,
+            packageName: apk.PackageName,
+            warExePath: warExePath,
+            iconPath: icoPath,
+            launchArgsOverride: launchArgsOverride);
+
+        string? startMenuShortcutPath = CreateStartMenuShortcut(
+            appName: apk.ApplicationName,
+            packageName: apk.PackageName,
+            warExePath: warExePath,
+            iconPath: icoPath,
+            launchArgsOverride: launchArgsOverride);
+
+        var record = new SavedAppRecord(
+            apk.PackageName,
+            apk.ApplicationName,
+            apk.LaunchActivity,
+            icoPath,
+            desktopShortcutPath,
+            startMenuShortcutPath);
+
+        SaveAppRecord(appDir, apk.PackageName, record);
+        return record;
+    }
+
+    public SavedAppRecord EnsureStartMenuShortcut(SavedAppRecord record, string warExePath)
+    {
+        if (!string.IsNullOrWhiteSpace(record.StartMenuShortcutPath) && File.Exists(record.StartMenuShortcutPath))
+        {
+            return record;
+        }
+
+        var startMenuShortcutPath = CreateStartMenuShortcut(
+            appName: record.ApplicationName,
+            packageName: record.PackageName,
+            warExePath: warExePath,
+            iconPath: record.IconPath);
+
+        if (string.IsNullOrWhiteSpace(startMenuShortcutPath))
+        {
+            return record;
+        }
+
+        var updated = record with { StartMenuShortcutPath = startMenuShortcutPath };
+        var appDir = GetAppDirectory(record.PackageName);
+        Directory.CreateDirectory(appDir);
+        SaveAppRecord(appDir, record.PackageName, updated);
+        return updated;
+    }
+
+    public int SyncAllStartMenuShortcuts(string warExePath)
+    {
+        var root = GetAppsRootDirectory();
+        if (!Directory.Exists(root)) return 0;
+
+        int created = 0;
+        foreach (var dir in Directory.GetDirectories(root))
+        {
+            try
+            {
+                var metaFile = Path.Combine(dir, "app.json");
+                if (!File.Exists(metaFile)) continue;
+                var record = JsonSerializer.Deserialize<SavedAppRecord>(File.ReadAllText(metaFile));
+                if (record is null || string.IsNullOrWhiteSpace(record.PackageName)) continue;
+
+                var hadShortcut = !string.IsNullOrWhiteSpace(record.StartMenuShortcutPath) &&
+                                  File.Exists(record.StartMenuShortcutPath);
+                var updated = EnsureStartMenuShortcut(record, warExePath);
+                if (!hadShortcut && !string.IsNullOrWhiteSpace(updated.StartMenuShortcutPath) &&
+                    File.Exists(updated.StartMenuShortcutPath))
+                {
+                    created++;
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.Warn("AppIntegration", $"Could not sync Start Menu shortcut for '{dir}': {ex.Message}");
+            }
+        }
+        return created;
+    }
+
+    private void SaveAppRecord(string appDir, string packageName, SavedAppRecord record)
+    {
+        try
+        {
+            var metaFile = Path.Combine(appDir, "app.json");
+            var json = JsonSerializer.Serialize(record, new JsonSerializerOptions { WriteIndented = true });
+            File.WriteAllText(metaFile, json);
+        }
+        catch (Exception ex)
+        {
+            _logger.Warn("AppIntegration", $"Could not persist app metadata for '{packageName}': {ex.Message}");
+        }
+    }
+
+    public static SavedAppRecord? LoadAppRecord(string packageName)
+    {
+        try
+        {
+            var metaFile = Path.Combine(GetAppDirectory(packageName), "app.json");
+            if (!File.Exists(metaFile)) return null;
+            return JsonSerializer.Deserialize<SavedAppRecord>(File.ReadAllText(metaFile));
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public void RemoveAppIntegration(string packageName)
+    {
+        try
+        {
+            var record = LoadAppRecord(packageName);
+            if (record?.ShortcutPath is not null && File.Exists(record.ShortcutPath))
+            {
+                File.Delete(record.ShortcutPath);
+            }
+
+            var startMenuDir = GetStartMenuAppsDirectory();
+            bool removedStartMenu = false;
+            if (record?.StartMenuShortcutPath is not null && File.Exists(record.StartMenuShortcutPath))
+            {
+                File.Delete(record.StartMenuShortcutPath);
+                removedStartMenu = true;
+            }
+            else if (record is not null)
+            {
+                var fallbackLink = Path.Combine(startMenuDir, GetShortcutFileName(record.ApplicationName, record.PackageName));
+                if (File.Exists(fallbackLink))
+                {
+                    File.Delete(fallbackLink);
+                    removedStartMenu = true;
+                }
+            }
+
+            if (removedStartMenu && Directory.Exists(startMenuDir))
+            {
+                if (!Directory.EnumerateFileSystemEntries(startMenuDir).Any())
+                {
+                    Directory.Delete(startMenuDir, recursive: false);
+                }
+                NotifyShellDirChanged(startMenuDir);
+            }
+
+            var appDir = GetAppDirectory(packageName);
+            if (Directory.Exists(appDir))
+            {
+                Directory.Delete(appDir, recursive: true);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.Warn("AppIntegration", $"Cleanup failed for '{packageName}': {ex.Message}");
+        }
+    }
+
+    public void LaunchWindowBrander(string appName, string? iconPath, int initialWaitSeconds = 30)
+    {
+        var helper = FindWindowHelperExe();
+        if (helper is null)
+        {
+            _logger.Warn("AppIntegration", "war-window.exe not found; runtime window keeps its default title.");
+            return;
+        }
+
+        var args = new List<string>
+        {
+            appName,
+            iconPath ?? string.Empty,
+            initialWaitSeconds.ToString()
+        };
+        var (rc, pid) = NativeBridge.SpawnProcess(helper, args, Path.GetDirectoryName(helper));
+        if (rc == 0)
+            _logger.Info("AppIntegration", $"Started window brander PID={pid} for '{appName}'.");
+        else
+            _logger.Warn("AppIntegration", $"Could not start window brander (error {rc}).");
+    }
+
+    public void MinimizeRuntimeWindow()
+    {
+        var helper = FindWindowHelperExe();
+        if (helper is null) return;
+        _ = NativeBridge.SpawnProcess(helper, ["--hide"], Path.GetDirectoryName(helper));
+    }
+
+    private string? ExtractIconAsIco(string apkPath, string entryPath, string outputIcoPath)
+    {
+        try
+        {
+            using var fs = new FileStream(apkPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            using var archive = new ZipArchive(fs, ZipArchiveMode.Read, leaveOpen: false);
+            var entry = archive.GetEntry(entryPath);
+            if (entry is null || entry.Length <= 0 || entry.Length > 4 * 1024 * 1024)
+                return null;
+
+            using var ms = new MemoryStream();
+            using (var es = entry.Open()) es.CopyTo(ms);
+            var png = ms.ToArray();
+
+            if (png.Length < 24 || png[0] != 0x89 || png[1] != 0x50 || png[2] != 0x4E || png[3] != 0x47)
+                return null;
+
+            int width = (png[16] << 24) | (png[17] << 16) | (png[18] << 8) | png[19];
+            int height = (png[20] << 24) | (png[21] << 16) | (png[22] << 8) | png[23];
+            if (width <= 0 || height <= 0 || width > 512 || height > 512)
+                return null;
+
+            // Write PNG-backed Windows ICO container (6-byte header + 16-byte directory + raw PNG).
+            using var outStream = new FileStream(outputIcoPath, FileMode.Create, FileAccess.Write, FileShare.None);
+            using var bw = new BinaryWriter(outStream);
+            bw.Write((ushort)0);                  // reserved
+            bw.Write((ushort)1);                  // type = icon
+            bw.Write((ushort)1);                  // count = 1
+            bw.Write((byte)(width >= 256 ? 0 : width));
+            bw.Write((byte)(height >= 256 ? 0 : height));
+            bw.Write((byte)0);                    // palette colors
+            bw.Write((byte)0);                    // reserved
+            bw.Write((ushort)1);                  // color planes
+            bw.Write((ushort)32);                 // bits per pixel
+            bw.Write((uint)png.Length);           // image byte length
+            bw.Write((uint)22);                   // offset to image bytes
+            bw.Write(png);
+            return outputIcoPath;
+        }
+        catch (Exception ex)
+        {
+            _logger.Warn("AppIntegration", $"Icon extraction failed for '{entryPath}': {ex.Message}");
+            return null;
+        }
+    }
+
+    private string? CreateDesktopShortcut(string appName, string packageName, string warExePath, string? iconPath, string? launchArgsOverride = null)
+    {
+        var desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+        if (string.IsNullOrWhiteSpace(desktop) || !Directory.Exists(desktop))
+            return null;
+
+        var linkPath = Path.Combine(desktop, GetShortcutFileName(appName, packageName));
+        var created = CreateShortcut(linkPath, appName, packageName, warExePath, iconPath, launchArgsOverride);
+        if (created is not null)
+            _logger.Info("AppIntegration", $"Created desktop shortcut: {created}");
+        return created;
+    }
+
+    private string? CreateStartMenuShortcut(string appName, string packageName, string warExePath, string? iconPath, string? launchArgsOverride = null)
+    {
+        var programs = Environment.GetFolderPath(Environment.SpecialFolder.Programs);
+        if (string.IsNullOrWhiteSpace(programs))
+            return null;
+
+        var startMenuDir = Path.Combine(programs, StartMenuFolderName);
+        try
+        {
+            Directory.CreateDirectory(startMenuDir);
+        }
+        catch (Exception ex)
+        {
+            _logger.Warn("AppIntegration", $"Could not create Start Menu folder '{startMenuDir}': {ex.Message}");
+            return null;
+        }
+
+        var linkPath = Path.Combine(startMenuDir, GetShortcutFileName(appName, packageName));
+        var created = CreateShortcut(linkPath, appName, packageName, warExePath, iconPath, launchArgsOverride);
+        if (created is not null)
+        {
+            NotifyShellDirChanged(startMenuDir);
+            _logger.Info("AppIntegration", $"Created Start Menu shortcut: {created}");
+        }
+        return created;
+    }
+
+    private string? CreateShortcut(string linkPath, string appName, string packageName, string warExePath, string? iconPath, string? launchArgsOverride = null)
+    {
+        try
+        {
+            var shellType = Type.GetTypeFromProgID("WScript.Shell");
+            if (shellType is null) return null;
+            dynamic? shell = Activator.CreateInstance(shellType);
+            if (shell is null) return null;
+
+            dynamic shortcut = shell.CreateShortcut(linkPath);
+            shortcut.TargetPath = Path.GetFullPath(warExePath);
+            shortcut.Arguments = string.IsNullOrWhiteSpace(launchArgsOverride)
+                ? $"--launch {packageName}"
+                : launchArgsOverride;
+            shortcut.WorkingDirectory = Path.GetDirectoryName(Path.GetFullPath(warExePath)) ?? AppContext.BaseDirectory;
+            shortcut.Description = $"Launch {appName} with Win-Android Runtime (WAR)";
+            shortcut.IconLocation = !string.IsNullOrWhiteSpace(iconPath) && File.Exists(iconPath)
+                ? $"{iconPath},0"
+                : $"{Path.GetFullPath(warExePath)},0";
+            shortcut.Save();
+            return linkPath;
+        }
+        catch (Exception ex)
+        {
+            _logger.Warn("AppIntegration", $"Shortcut creation failed for '{appName}' ({linkPath}): {ex.Message}");
+            return null;
+        }
+    }
+
+    private static string GetShortcutFileName(string appName, string packageName)
+    {
+        var linkName = SanitizeName(appName);
+        if (string.IsNullOrWhiteSpace(linkName)) linkName = SanitizeName(packageName);
+        return linkName + ".lnk";
+    }
+
+    private static void NotifyShellDirChanged(string dirPath)
+    {
+        try
+        {
+            SHChangeNotify(ShcneUpdateDir, ShcnfPathW, dirPath, IntPtr.Zero);
+        }
+        catch
+        {
+        }
+    }
+
+    private static string? FindWindowHelperExe()
+    {
+        var candidate = Path.Combine(AppContext.BaseDirectory, "war-window.exe");
+        return File.Exists(candidate) ? candidate : null;
+    }
+
+    private static string SanitizeName(string raw)
+    {
+        var invalid = Path.GetInvalidFileNameChars();
+        var cleaned = new string(raw.Select(ch => invalid.Contains(ch) ? '_' : ch).ToArray()).Trim().Trim('.');
+        return cleaned.Length > 80 ? cleaned[..80] : cleaned;
+    }
+}
