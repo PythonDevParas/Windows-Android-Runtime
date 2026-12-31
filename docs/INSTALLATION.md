@@ -1,68 +1,46 @@
-# Installation Guide
+# Installation Guide (WAR 1.1.0)
 
 ## Requirements
 
 - **OS:** Windows 10 64-bit (1803 / build 17134 or newer) or Windows 11 64-bit.
-- **Hardware:** Bare-metal PC (Tinydroid refuses to start in VMs, containers, or Wine).
-  - Minimum optimization target: Dual-core CPU, 1 GB RAM, HDD, integrated graphics.
-  - Recommended: 2 GB+ RAM, dual-core CPU, SSD.
-- **Dependencies:**
-  - **None for WAR itself** when using the default portable build / `WAR-Setup.exe`
-    (bundles self-contained .NET 8 and standalone `WARInstaller.exe`).
-  - Only needed when building with `-FrameworkDependent -SkipBundledPython`:
-    .NET 8 Runtime and Python 3.10+ with `PySide6-Essentials`.
-  - External Tinydroid Windows 64-bit release (NOT bundled).
+- **Hardware:** Bare-metal PC (Tinydroid refuses to run inside VMs, containers, or Wine).
+  - Minimum optimization target: Dual-core CPU, 1 GB RAM (with `ultra_lightweight`
+    profile; heavy 3D games may still fail), HDD, integrated graphics.
+  - Recommended: 4 GB+ RAM, quad-core CPU, SSD, OpenGL 4.3+ GPU for GLES 3 offload.
+- **End-User Dependencies:** **None** when using `WAR 1.1.0 installer.exe`
+  (includes portable .NET 8, standalone `WARInstaller.exe`, `WAR-Uninstaller.exe`,
+  `store.exe`, and embedded `Android.engine` Tinydroid v0.11.5).
 
-## Step 1: Install WAR
+## Option A: Install with `WAR 1.1.0 installer.exe`
 
-Either run `dist\WAR-Setup.exe` or build from source:
+1. Run `WAR 1.1.0 installer.exe` (installs per-user to `%LOCALAPPDATA%\Programs\WAR\`,
+   no administrator rights required).
+2. Choose optional tasks during setup:
+   - Register WAR in **Open with** for `.apk` files (checked by default)
+   - Set WAR as default `.apk` handler (requires explicit opt-in)
+   - Create **Aurora Store** Start Menu shortcut (checked by default)
+3. Double-click any compatible `.apk`, `.xapk`, `.apks`, or `.apkm` file — or
+   run `scripts\register_war_associations.reg` to register `.apk`/`.xapk`/`.apks`/`.apkm`
+   for the current user.
+
+## Option B: Build from Source
 
 ```powershell
+# Default portable build (self-contained .NET 8 + PyInstaller WARInstaller.exe)
 powershell -ExecutionPolicy Bypass -File .\scripts\build.ps1
+
+# Also compile dist\WAR 1.1.0 installer.exe (requires Inno Setup 6)
+powershell -ExecutionPolicy Bypass -File .\scripts\build.ps1 -BuildInstaller
 ```
 
-## Step 2: (Source-only / `-SkipBundledPython`) Install Python Dependency
-
-Skip this step if you are using the default portable `WAR-Setup.exe` or `dist\WAR\installer\WARInstaller.exe`.
-
-```powershell
-python -m pip install -r .\src\WAR.Installer\requirements.txt
-```
-
-## Step 3: Set Up the Android Runtime (Tinydroid)
-
-WAR does **not** bundle Tinydroid due to its PolyForm Noncommercial License 1.0.0.
-After reviewing Tinydroid's license terms:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\install_runtime.ps1
-```
-
-This script downloads the official Windows ZIP from GitHub Releases only after
-explicit confirmation, verifies `SHA256SUMS`, and extracts it to
-`%LOCALAPPDATA%\WAR\runtime\tinydroid`.
-
-Alternatively, extract the official Tinydroid release manually into
-`%LOCALAPPDATA%\WAR\runtime\tinydroid` (or set the `TINYDROID_PATH` environment
-variable or `tinydroidPath` in `%LOCALAPPDATA%\WAR\config.json`).
-
-## Step 4: Associate `.apk` Files (Optional, User Consent Required)
-
-```powershell
-# Add WAR to "Open with" menu only (preserves existing default):
-.\scripts\register_apk.ps1
-
-# Set WAR as default handler for double-click (prompts for confirmation):
-.\scripts\register_apk.ps1 -SetDefault
-```
-
-On Windows 11, if a different program already owns `.apk` via UserChoice, Windows
-may ask you once to confirm WAR under **Settings → Apps → Default apps → .apk**.
+If building without the embedded `Android.engine\` folder, review Tinydroid's
+license and run `.\scripts\install_runtime.ps1` (or extract Tinydroid into
+`%LOCALAPPDATA%\WAR\runtime\tinydroid`).
 
 ## Repair or Uninstall
 
-- Repair association: `WAR.exe --repair`
-- Remove association: `WAR.exe --unregister` (or `.\scripts\unregister_apk.ps1`)
-- Full uninstall: Use **Settings → Apps → Installed apps → Win-Android Runtime (WAR) → Uninstall**.
-  (Your Tinydroid runtime folder under `%LOCALAPPDATA%\WAR\runtime\tinydroid` is
-  left untouched unless you choose to delete it.)
+- Repair `.apk` association: `WAR.exe --repair`
+- Remove `.apk` association: `WAR.exe --unregister` (or `.\scripts\unregister_apk.ps1`)
+- Uninstall individual Android apps (single or split bundles): launch
+  **WAR App Uninstaller** (`WAR-Uninstaller.exe`) from Start Menu → `WAR Apps`.
+- Uninstall WAR itself: **Settings → Apps → Installed apps → Win-Android Runtime (WAR) → Uninstall**.

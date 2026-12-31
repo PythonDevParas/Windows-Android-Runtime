@@ -15,9 +15,15 @@ alongside WAR remain under their own respective licenses.
   - Upstream README also notes an additional permission for solo individual
     developers testing their own apps; companies and products incorporating
     Tinydroid require a paid commercial license from the Tinydroid author.
-- **WAR does NOT bundle, modify, or redistribute Tinydroid binaries or source code.**
-  Users install Tinydroid separately (or via the opt-in `scripts/install_runtime.ps1`
-  helper after reviewing and accepting Tinydroid's license).
+- **Source Repository vs. Portable Release Installer:** The WAR git source
+  repository does **not** commit or distribute Tinydroid binaries. Portable
+  noncommercial release installers (such as `WAR 1.1.0 installer.exe`) may
+  embed the unmodified Tinydroid v0.11.5 runtime inside `Android.engine\` with
+  `LICENSE.txt`, `NOTICE.txt`, and `image\NOTICE.txt` preserved intact.
+  Users building from source install Tinydroid separately (or via
+  `scripts/install_runtime.ps1` after reviewing and accepting Tinydroid's
+  license). Commercial use or commercial redistribution requires a paid license
+  from `fadla@biome.id`.
 - **Codec Patent Notice:** Upstream Tinydroid documentation notes that Tinydroid
   includes H.264, H.265, and AAC decoders, which may be subject to third-party
   patents in some jurisdictions.

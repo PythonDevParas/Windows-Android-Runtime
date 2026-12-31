@@ -82,7 +82,168 @@ public static class NativeBridge
         [Out] StringBuilder outDirPath,
         uint outCapacityChars);
 
+    [DllImport(HelpersDll, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Unicode)]
+    private static extern int war_c_get_cpu_arch(
+        [Out] StringBuilder outArch,
+        uint outCapacityChars);
+
+    [DllImport(HelpersDll, CallingConvention = CallingConvention.Cdecl)]
+    private static extern int war_c_sample_cpu_times(
+        out ulong outIdle,
+        out ulong outKernel,
+        out ulong outUser);
+
+    [DllImport(HelpersDll, CallingConvention = CallingConvention.Cdecl)]
+    private static extern int war_c_get_process_memory_bytes(
+        uint pid,
+        out ulong outWorkingSet,
+        out ulong outPrivateBytes);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public unsafe struct WarGraphicsInfoRaw
+    {
+        public uint GlAvailable;
+        public uint GlMajor;
+        public uint GlMinor;
+        public uint HasWglCreateContext;
+        public uint HasWglCreateContextProfile;
+        public uint SupportsGles3Offload;
+        public uint IsSoftwareGl;
+        public uint VulkanAvailable;
+        public uint VulkanMajor;
+        public uint VulkanMinor;
+        public uint VulkanDeviceCount;
+        public fixed byte GlVendor[128];
+        public fixed byte GlRenderer[128];
+        public fixed byte GlVersion[128];
+        public fixed byte Recommendation[256];
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public unsafe struct WarAclNativeInfoRaw
+    {
+        public uint ScreenWidth;
+        public uint ScreenHeight;
+        public uint DisplayDpi;
+        public uint RefreshHz;
+        public uint LogicalCpus;
+        public uint HasSse42;
+        public uint HasAvx;
+        public uint HasAvx2;
+        public uint HasAes;
+        public uint HasFma;
+        public uint HasPopcnt;
+        public fixed byte CpuArch[16];
+        public fixed byte CpuVendor[32];
+        public ulong TotalRamBytes;
+        public ulong AvailableRamBytes;
+        public ulong FreeDiskBytes;
+        public uint KeyboardCount;
+        public uint MouseCount;
+        public uint HidCount;
+        public fixed byte Locale[64];
+        public fixed byte TimezoneName[128];
+        public int TimezoneUtcOffsetMinutes;
+        public uint BuildPropFound;
+        public uint AndroidApiLevel;
+        public fixed byte AndroidRelease[32];
+        public fixed byte AndroidAbiList[64];
+        public fixed byte AndroidBuildType[32];
+        public fixed byte AndroidBuildTags[32];
+        public fixed byte AndroidBuildId[64];
+        public fixed byte AndroidFingerprint[192];
+    }
+
     // ---- WAR.Native.dll ----
+    [DllImport(NativeDll, CallingConvention = CallingConvention.Cdecl)]
+    private static extern int war_graphics_probe(out WarGraphicsInfoRaw outInfo);
+
+    [DllImport(NativeDll, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Unicode)]
+    private static extern int war_acl_probe_system(
+        string? buildPropPath,
+        string? diskProbePath,
+        out WarAclNativeInfoRaw outInfo);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public unsafe struct WarWnrVolumeRaw
+    {
+        public fixed byte Root[8];
+        public fixed byte Label[64];
+        public fixed byte Filesystem[32];
+        public uint DriveType;
+        public uint ReservedPad;
+        public ulong TotalBytes;
+        public ulong FreeBytes;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public unsafe struct WarWnrHardwareInfoRaw
+    {
+        public fixed byte CpuVendor[32];
+        public fixed byte CpuBrand[64];
+        public fixed byte CpuArch[16];
+        public uint LogicalCpus;
+        public uint HasSse42;
+        public uint HasPopcnt;
+        public uint HasAvx;
+        public uint HasAvx2;
+        public uint SupportsX86_64V2;
+        public ulong TotalRamBytes;
+        public ulong AvailableRamBytes;
+        public fixed byte FirmwareMode[16];
+        public int SecureBootState;
+        public uint GpuCount;
+        public fixed byte GpuNames[4 * 128];
+        public uint VolumeCount;
+        public uint VolumePad;
+        public fixed byte Volumes[16 * 128];
+        public uint NetworkAdapterCount;
+        public fixed byte NetworkAdapters[8 * 128];
+        public uint AudioDeviceCount;
+        public fixed byte AudioDevices[8 * 128];
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public unsafe struct WarWnrIsoInfoRaw
+    {
+        public ulong FileSizeBytes;
+        public uint IsIso9660;
+        public uint IsElToritoBootable;
+        public uint Sha256Matched;
+        public fixed byte VolumeId[64];
+        public fixed byte Sha256Hex[65];
+        public fixed byte ErrorMessage[256];
+    }
+
+    [DllImport(NativeDll, CallingConvention = CallingConvention.Cdecl)]
+    private static extern int war_wnr_probe_hardware(out WarWnrHardwareInfoRaw outInfo);
+
+    [DllImport(NativeDll, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Unicode)]
+    private static extern int war_wnr_verify_iso(
+        string isoPath,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? expectedSha256Hex,
+        ProgressCallback? progressCb,
+        IntPtr userData,
+        out WarWnrIsoInfoRaw outInfo);
+
+    [DllImport(NativeDll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern void war_wnr_request_cancel();
+
+    [DllImport(NativeDll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern void war_wnr_reset_cancel();
+
+    [DllImport(NativeDll, CallingConvention = CallingConvention.Cdecl)]
+    private static extern int war_acl_resolve_graphics_policy(
+        uint supportsGles3Offload,
+        uint isSoftwareGl,
+        uint vulkanAvailable,
+        ulong totalRamBytes,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string requestedMode,
+        [Out] byte[] outMode,
+        uint outModeCap,
+        out uint outRecommendedFps,
+        [Out] byte[] outReason,
+        uint outReasonCap);
     [DllImport(NativeDll, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Unicode)]
     private static extern int war_apk_preflight_check(
         string apkPath,
@@ -282,6 +443,167 @@ public static class NativeBridge
     {
         var sb = new StringBuilder(1024);
         return war_c_create_secure_temp_dir(prefix, sb, (uint)sb.Capacity) == 0 ? sb.ToString() : null;
+    }
+
+    public static string GetCpuArchitecture()
+    {
+        try
+        {
+            var sb = new StringBuilder(32);
+            return war_c_get_cpu_arch(sb, (uint)sb.Capacity) == 0 ? sb.ToString() : "unknown";
+        }
+        catch
+        {
+            return "unknown";
+        }
+    }
+
+    public static double SampleSystemCpuPercent(int sampleWindowMs = 150)
+    {
+        try
+        {
+            if (war_c_sample_cpu_times(out var idle1, out var kern1, out var user1) != 0)
+                return 0.0;
+            Thread.Sleep(Math.Clamp(sampleWindowMs, 50, 500));
+            if (war_c_sample_cpu_times(out var idle2, out var kern2, out var user2) != 0)
+                return 0.0;
+            ulong dIdle = idle2 >= idle1 ? idle2 - idle1 : 0;
+            ulong dKern = kern2 >= kern1 ? kern2 - kern1 : 0;
+            ulong dUser = user2 >= user1 ? user2 - user1 : 0;
+            ulong total = dKern + dUser;
+            if (total == 0) return 0.0;
+            double busy = total >= dIdle ? (total - dIdle) : 0.0;
+            return Math.Round(Math.Clamp(busy * 100.0 / total, 0.0, 100.0), 1);
+        }
+        catch
+        {
+            return 0.0;
+        }
+    }
+
+    public static (ulong WorkingSetBytes, ulong PrivateBytes) GetProcessMemoryBytes(uint pid)
+    {
+        try
+        {
+            if (pid == 0) return (0, 0);
+            if (war_c_get_process_memory_bytes(pid, out var ws, out var priv) == 0)
+                return (ws, priv);
+        }
+        catch
+        {
+        }
+        return (0, 0);
+    }
+
+    public static unsafe GraphicsCapabilities ProbeGraphics()
+    {
+        try
+        {
+            var rc = war_graphics_probe(out var raw);
+            if (rc == 0)
+            {
+                return new GraphicsCapabilities(
+                    GlAvailable: raw.GlAvailable != 0,
+                    GlMajor: (int)raw.GlMajor,
+                    GlMinor: (int)raw.GlMinor,
+                    HasWglCreateContext: raw.HasWglCreateContext != 0,
+                    HasWglCreateContextProfile: raw.HasWglCreateContextProfile != 0,
+                    SupportsGles3Offload: raw.SupportsGles3Offload != 0,
+                    IsSoftwareGl: raw.IsSoftwareGl != 0,
+                    VulkanAvailable: raw.VulkanAvailable != 0,
+                    VulkanMajor: (int)raw.VulkanMajor,
+                    VulkanMinor: (int)raw.VulkanMinor,
+                    VulkanDeviceCount: (int)raw.VulkanDeviceCount,
+                    GlVendor: Marshal.PtrToStringUTF8((IntPtr)raw.GlVendor) ?? string.Empty,
+                    GlRenderer: Marshal.PtrToStringUTF8((IntPtr)raw.GlRenderer) ?? string.Empty,
+                    GlVersion: Marshal.PtrToStringUTF8((IntPtr)raw.GlVersion) ?? string.Empty,
+                    Recommendation: Marshal.PtrToStringUTF8((IntPtr)raw.Recommendation) ?? string.Empty);
+            }
+        }
+        catch
+        {
+        }
+        return new GraphicsCapabilities(
+            false, 0, 0, false, false, false, true, false, 0, 0, 0,
+            string.Empty, string.Empty, string.Empty,
+            "Graphics probe could not execute; defaulting to safe CPU rendering fallback.");
+    }
+
+    public static unsafe (int ErrorCode, WarAclNativeInfoRaw Raw) ProbeAclSystem(string? buildPropPath, string? diskProbePath)
+    {
+        try
+        {
+            var rc = war_acl_probe_system(buildPropPath, diskProbePath, out var raw);
+            return (rc, raw);
+        }
+        catch
+        {
+            return (-1, default);
+        }
+    }
+
+    public static (string Mode, int RecommendedFps, string Reason) ResolveAclGraphicsPolicy(
+        GraphicsCapabilities gfx,
+        ulong totalRamBytes,
+        string requestedMode)
+    {
+        try
+        {
+            var modeBuf = new byte[16];
+            var reasonBuf = new byte[256];
+            var rc = war_acl_resolve_graphics_policy(
+                gfx.SupportsGles3Offload ? 1u : 0u,
+                gfx.IsSoftwareGl ? 1u : 0u,
+                gfx.VulkanAvailable ? 1u : 0u,
+                totalRamBytes,
+                requestedMode ?? "auto",
+                modeBuf,
+                (uint)modeBuf.Length,
+                out var fps,
+                reasonBuf,
+                (uint)reasonBuf.Length);
+            if (rc == 0)
+            {
+                return (ReadNullTerminatedUtf8(modeBuf), (int)fps, ReadNullTerminatedUtf8(reasonBuf));
+            }
+        }
+        catch
+        {
+        }
+        return ("cpu", 30, "Graphics policy probe unavailable; using safe CPU rendering fallback at 30 FPS.");
+    }
+
+    public static unsafe (int ErrorCode, WarWnrHardwareInfoRaw Raw) ProbeWnrHardware()
+    {
+        try
+        {
+            var rc = war_wnr_probe_hardware(out var raw);
+            return (rc, raw);
+        }
+        catch
+        {
+            return (-1, default);
+        }
+    }
+
+    public static unsafe (int ErrorCode, WarWnrIsoInfoRaw Raw) VerifyWnrIso(
+        string isoPath,
+        string? expectedSha256Hex = null,
+        Action<ulong, ulong>? onProgress = null)
+    {
+        try
+        {
+            ProgressCallback? cb = null;
+            if (onProgress is not null)
+                cb = (done, total, _) => onProgress(done, total);
+            var rc = war_wnr_verify_iso(isoPath, expectedSha256Hex, cb, IntPtr.Zero, out var raw);
+            GC.KeepAlive(cb);
+            return (rc, raw);
+        }
+        catch
+        {
+            return (-1, default);
+        }
     }
 
     public static unsafe (int ErrorCode, ulong FileSize, bool HasManifest, bool HasDex, bool HasArsc, bool HasNativeLibs, string Sha256, string ErrorMessage)

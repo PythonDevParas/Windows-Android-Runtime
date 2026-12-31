@@ -73,29 +73,33 @@ public sealed class UninstallEngine
     {
         var apps = new Dictionary<string, InstalledPackageEntry>(StringComparer.OrdinalIgnoreCase);
 
-        // 1. Primary source: Tinydroid's verified app registry under storage\data\system\apps\data-app-*.apk.txt
+        // 1. Primary source: Tinydroid's verified app registry under storage\data\system\apps\
+        //    Supports both single APKs (data-app-<pkg>.apk.txt) and split-APK bundles
+        //    (data-app-<pkg>.txt, e.g. apps installed from Aurora Store).
         var sysAppsDir = Path.Combine(storageDir, "data", "system", "apps");
         if (Directory.Exists(sysAppsDir))
         {
-            foreach (var txtFile in Directory.GetFiles(sysAppsDir, "data-app-*.apk.txt", SearchOption.TopDirectoryOnly))
+            foreach (var txtFile in Directory.GetFiles(sysAppsDir, "data-app-*.txt", SearchOption.TopDirectoryOnly))
             {
                 try
                 {
-                    var lines = File.ReadAllLines(txtFile);
-                    if (lines.Length < 3) continue;
-                    var pkg = lines[1].Trim();
+                    var parsed = AppRegistry.TryParseTinydroidMetadataFile(txtFile);
+                    if (parsed is null) continue;
+                    var (pkg, displayName, _, ver) = parsed.Value;
                     if (!IsUserPackage(pkg)) continue;
 
-                    var displayName = string.IsNullOrWhiteSpace(lines[2]) ? pkg : lines[2].Trim();
-                    var version = lines.Length >= 5 && !string.IsNullOrWhiteSpace(lines[4]) ? lines[4].Trim() : null;
-                    var apkPath = Path.Combine(storageDir, "data", "app", $"{pkg}.apk");
-                    if (!File.Exists(apkPath)) apkPath = null;
+                    var version = string.IsNullOrWhiteSpace(ver) ? null : ver;
+                    var singleApkPath = Path.Combine(storageDir, "data", "app", $"{pkg}.apk");
+                    var splitApkDir = Path.Combine(storageDir, "data", "app", pkg);
+                    string? apkPath = File.Exists(singleApkPath)
+                        ? singleApkPath
+                        : (Directory.Exists(splitApkDir) ? splitApkDir : null);
 
                     var warRec = AppIntegrationManager.LoadAppRecord(pkg);
-                    var pngIcon = Path.Combine(sysAppsDir, $"data-app-{pkg}.apk.png");
+                    var pngIcon = AppRegistry.ResolveTinydroidIconPng(sysAppsDir, pkg);
                     string? iconPath = warRec?.IconPath is not null && File.Exists(warRec.IconPath)
                         ? warRec.IconPath
-                        : (File.Exists(pngIcon) ? pngIcon : null);
+                        : pngIcon;
 
                     var size = EstimateAppBytes(storageDir, pkg, apkPath);
                     apps[pkg] = new InstalledPackageEntry(pkg, displayName, version, size, iconPath, apkPath);
@@ -107,7 +111,8 @@ public sealed class UninstallEngine
             }
         }
 
-        // 2. Also scan storage\data\app\*.apk for APKs without a registry txt file yet.
+        // 2. Also scan storage\data\app\*.apk and split-APK folders storage\data\app\<pkg>\
+        //    for apps without a registry txt file yet.
         var dataAppDir = Path.Combine(storageDir, "data", "app");
         if (Directory.Exists(dataAppDir))
         {
@@ -119,10 +124,10 @@ public sealed class UninstallEngine
                 if (!IsUserPackage(pkg) || apps.ContainsKey(pkg)) continue;
 
                 var warRec = AppIntegrationManager.LoadAppRecord(pkg);
-                var pngIcon = Path.Combine(sysAppsDir, $"data-app-{pkg}.apk.png");
+                var pngIcon = AppRegistry.ResolveTinydroidIconPng(sysAppsDir, pkg);
                 string? iconPath = warRec?.IconPath is not null && File.Exists(warRec.IconPath)
                     ? warRec.IconPath
-                    : (File.Exists(pngIcon) ? pngIcon : null);
+                    : pngIcon;
 
                 var size = EstimateAppBytes(storageDir, pkg, apkFile);
                 apps[pkg] = new InstalledPackageEntry(
@@ -132,6 +137,27 @@ public sealed class UninstallEngine
                     size,
                     iconPath,
                     apkFile);
+            }
+
+            foreach (var dir in Directory.GetDirectories(dataAppDir))
+            {
+                var pkg = Path.GetFileName(dir);
+                if (!IsUserPackage(pkg) || apps.ContainsKey(pkg)) continue;
+
+                var warRec = AppIntegrationManager.LoadAppRecord(pkg);
+                var pngIcon = AppRegistry.ResolveTinydroidIconPng(sysAppsDir, pkg);
+                string? iconPath = warRec?.IconPath is not null && File.Exists(warRec.IconPath)
+                    ? warRec.IconPath
+                    : pngIcon;
+
+                var size = EstimateAppBytes(storageDir, pkg, dir);
+                apps[pkg] = new InstalledPackageEntry(
+                    pkg,
+                    warRec?.ApplicationName ?? pkg,
+                    null,
+                    size,
+                    iconPath,
+                    dir);
             }
         }
 
@@ -308,6 +334,7 @@ public sealed class UninstallEngine
 
         // APK & split directories (strict match so uninstalling com.foo never touches com.foo.bar)
         Add("data", "app", $"{pkg}.apk");
+        Add("data", "app", pkg);
         var dataAppDir = Path.Combine(storageDir, "data", "app");
         if (Directory.Exists(dataAppDir))
         {
@@ -327,7 +354,8 @@ public sealed class UninstallEngine
         Add("data", "system", "state", pkg);
         Add("data", "system", "keys", pkg);
 
-        // Tinydroid per-app metadata & cached icon files (exact data-app-<pkg>.apk or .apk.*)
+        // Tinydroid per-app metadata & cached icon files (both single-APK data-app-<pkg>.apk.*
+        // and split-bundle data-app-<pkg>.{txt,png,act,from,ram}, strictly avoiding com.foo.bar collisions).
         var sysAppsDir = Path.Combine(storageDir, "data", "system", "apps");
         if (Directory.Exists(sysAppsDir))
         {
@@ -335,6 +363,11 @@ public sealed class UninstallEngine
             if (File.Exists(exactMeta)) targets.Add(exactMeta);
             foreach (var match in Directory.GetFiles(sysAppsDir, $"data-app-{pkg}.apk.*"))
                 targets.Add(match);
+            foreach (var ext in new[] { "txt", "png", "act", "from", "ram" })
+            {
+                var sidecar = Path.Combine(sysAppsDir, $"data-app-{pkg}.{ext}");
+                if (File.Exists(sidecar)) targets.Add(sidecar);
+            }
         }
 
         // Emulated Android external data & OBB folders
@@ -368,9 +401,24 @@ public sealed class UninstallEngine
     private static long EstimateAppBytes(string storageDir, string pkg, string? apkPath)
     {
         long total = 0;
-        if (!string.IsNullOrWhiteSpace(apkPath) && File.Exists(apkPath))
+        if (!string.IsNullOrWhiteSpace(apkPath))
         {
-            try { total += new FileInfo(apkPath).Length; } catch { }
+            if (File.Exists(apkPath))
+            {
+                try { total += new FileInfo(apkPath).Length; } catch { }
+            }
+            else if (Directory.Exists(apkPath))
+            {
+                try
+                {
+                    total += Directory.EnumerateFiles(apkPath, "*", SearchOption.AllDirectories)
+                        .Take(500)
+                        .Sum(f => { try { return new FileInfo(f).Length; } catch { return 0L; } });
+                }
+                catch
+                {
+                }
+            }
         }
         foreach (var dir in new[]
         {

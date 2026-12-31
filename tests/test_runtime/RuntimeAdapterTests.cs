@@ -101,7 +101,40 @@ internal static class RuntimeAdapterTests
             var conflict = await adapter.InstallAPK(apkFile, true);
             TestRunner.AssertTrue(!conflict.Success && conflict.ErrorCode == "PACKAGE_CONFLICT", "Signing mismatch mapped to PACKAGE_CONFLICT");
 
-            Console.WriteLine("  OK: List, metadata, launch, uninstall, and conflict error mapping");
+            // Split-APK & single-APK TinyDroid metadata parsing + PNG-to-ICO conversion
+            var sysAppsDir = Path.Combine(tempDir, "sysapps");
+            Directory.CreateDirectory(sysAppsDir);
+            var singleTxt = Path.Combine(sysAppsDir, "data-app-com.example.single.apk.txt");
+            var splitTxt = Path.Combine(sysAppsDir, "data-app-com.example.split.txt");
+            File.WriteAllLines(singleTxt, ["2 1234", "com.example.single", "Single App", "com.example.single.Main", "1.2.3"]);
+            File.WriteAllLines(splitTxt, ["2 5678", "com.example.split", "Split Game", "com.example.split.GameActivity", "2.0.1"]);
+
+            var parsedSingle = AppRegistry.TryParseTinydroidMetadataFile(singleTxt);
+            var parsedSplit = AppRegistry.TryParseTinydroidMetadataFile(splitTxt);
+            TestRunner.AssertTrue(parsedSingle is not null && parsedSingle.Value.PackageName == "com.example.single" && parsedSingle.Value.ApplicationName == "Single App" && parsedSingle.Value.VersionName == "1.2.3", "Single-APK metadata parsed");
+            TestRunner.AssertTrue(parsedSplit is not null && parsedSplit.Value.PackageName == "com.example.split" && parsedSplit.Value.ApplicationName == "Split Game" && parsedSplit.Value.LaunchActivity == "com.example.split.GameActivity", "Split-APK metadata parsed");
+
+            var singlePng = Path.Combine(sysAppsDir, "data-app-com.example.single.apk.png");
+            var splitPng = Path.Combine(sysAppsDir, "data-app-com.example.split.png");
+            byte[] tinyPng =
+            [
+                0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+                0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+                0x00, 0x00, 0x00, 0x20, 0x00, 0x00, 0x00, 0x20,
+                0x08, 0x06, 0x00, 0x00, 0x00
+            ];
+            File.WriteAllBytes(singlePng, tinyPng);
+            File.WriteAllBytes(splitPng, tinyPng);
+            TestRunner.AssertEqual(singlePng, AppRegistry.ResolveTinydroidIconPng(sysAppsDir, "com.example.single"), "Single-APK PNG icon resolved");
+            TestRunner.AssertEqual(splitPng, AppRegistry.ResolveTinydroidIconPng(sysAppsDir, "com.example.split"), "Split-APK PNG icon resolved");
+
+            var outIco = Path.Combine(tempDir, "split_icon.ico");
+            var createdIco = AppIntegrationManager.ConvertPngToIcoFile(splitPng, outIco);
+            TestRunner.AssertEqual(outIco, createdIco, "PNG converted to ICO");
+            var icoBytes = File.ReadAllBytes(outIco);
+            TestRunner.AssertTrue(icoBytes.Length == 22 + tinyPng.Length && icoBytes[2] == 1 && icoBytes[4] == 1 && icoBytes[6] == 32 && icoBytes[7] == 32, "ICO header valid for 32x32 PNG");
+
+            Console.WriteLine("  OK: List, metadata, launch, uninstall, conflict mapping, split-app metadata & PNG->ICO");
         }
         finally
         {

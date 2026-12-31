@@ -16,7 +16,11 @@ internal static class Program
 
     private const int AttachParentProcess = -1;
     private const uint MbIconError = 0x00000010;
+    private const uint MbIconWarning = 0x00000030;
     private const uint MbIconInfo = 0x00000040;
+    private const uint MbYesNo = 0x00000004;
+    private const uint MbDefButton2 = 0x00000100;
+    private const int IdYes = 6;
 
     [STAThread]
     private static async Task<int> Main(string[] args)
@@ -43,6 +47,252 @@ internal static class Program
             case "-h":
                 WriteConsole(GetHelpText());
                 return 0;
+
+            case "--version":
+            case "--v":
+            case "-v":
+                WriteConsole($"WAR v{DiagnosticsEngine.WarVersion} ({DiagnosticsEngine.ReleaseTitle}) — Paras Tech Industries");
+                return 0;
+
+            case "--info":
+                return HandleInfoCommand(runtimeManager, logger, args);
+
+            case "--android":
+                return await HandleAndroidCommandAsync(runtimeManager, appIntegration, logger);
+
+            case "--test":
+                return HandleSelfTestCommand(runtimeManager, logger);
+
+            case "--update":
+                return await HandleUpdateCommandAsync(args, logger);
+
+            case "--runtimes":
+            {
+                var winStatus = runtimeManager.GetStatus();
+                var wnrHw = NativeRuntimeManager.AssessHardware();
+                WriteConsole(JsonSerializer.Serialize(new
+                {
+                    war_version = DiagnosticsEngine.WarVersion,
+                    developer = "Paras Tech Industries",
+                    runtimes = new object[]
+                    {
+                        new
+                        {
+                            id = "war-windows-runtime",
+                            name = "A. WAR Windows Runtime",
+                            architecture = "Windows Host -> WAR Core -> WAR-ACL -> Tinydroid -> Android Apps",
+                            status = winStatus.Detected ? "ready" : "runtime_missing",
+                            runtime_version = winStatus.Version,
+                            recommended_for = "Lightweight Windows-integrated APK/bundle installs (no reboot required)."
+                        },
+                        new
+                        {
+                            id = "war-native-runtime",
+                            name = "B. WAR Native Runtime (WNR — Experimental)",
+                            architecture = NativeRuntimeManager.ArchitectureFlow,
+                            status = "experimental_bare_metal_external_os",
+                            bundled_os = false,
+                            recommended_os = wnrHw.RecommendedOsId,
+                            physical_boot_tested = false,
+                            recommended_for = "Evaluating a genuine user-supplied Android-x86/Bliss OS boot via USB or manual dual-boot."
+                        }
+                    }
+                }, new JsonSerializerOptions { WriteIndented = true }));
+                return 0;
+            }
+
+            case "--wnr-status":
+            {
+                var hw = NativeRuntimeManager.AssessHardware();
+                WriteConsole(JsonSerializer.Serialize(new
+                {
+                    architecture = NativeRuntimeManager.ArchitectureName,
+                    experimental = true,
+                    bundled_os = false,
+                    modifies_partitions_automatically = false,
+                    spoofs_hardware_identity = false,
+                    boot_tested_on_physical_hardware = false,
+                    recommended_os = hw.RecommendedOsId,
+                    reason = hw.RecommendedOsReason,
+                    summary = hw.CompatibilitySummary,
+                    warnings = hw.Warnings
+                }, new JsonSerializerOptions { WriteIndented = true }));
+                return 0;
+            }
+
+            case "--wnr-hw":
+            {
+                var hw = NativeRuntimeManager.AssessHardware();
+                WriteConsole(JsonSerializer.Serialize(hw, new JsonSerializerOptions { WriteIndented = true }));
+                return 0;
+            }
+
+            case "--wnr-catalog":
+            {
+                WriteConsole(JsonSerializer.Serialize(new
+                {
+                    note = "WAR does NOT bundle third-party OS ISOs. Review each project's license before downloading.",
+                    candidates = NativeRuntimeManager.GetOsCatalog()
+                }, new JsonSerializerOptions { WriteIndented = true }));
+                return 0;
+            }
+
+            case "--wnr-verify-iso":
+            {
+                if (args.Length < 2)
+                {
+                    WriteConsole("Usage: WAR.exe --wnr-verify-iso <file.iso> [--sha256 <hex>]");
+                    return 2;
+                }
+                string? expected = null;
+                for (int i = 2; i < args.Length - 1; i++)
+                {
+                    if (args[i].Equals("--sha256", StringComparison.OrdinalIgnoreCase))
+                        expected = args[i + 1];
+                }
+                var res = NativeRuntimeManager.VerifyIsoImage(args[1], expected);
+                WriteConsole(JsonSerializer.Serialize(res, new JsonSerializerOptions { WriteIndented = true }));
+                return res.Valid ? 0 : 1;
+            }
+
+            case "--wnr-diagnostics":
+            {
+                string? isoPath = args.Length >= 2 && !args[1].StartsWith("--", StringComparison.Ordinal) ? args[1] : null;
+                string? expected = null;
+                for (int i = 1; i < args.Length - 1; i++)
+                {
+                    if (args[i].Equals("--sha256", StringComparison.OrdinalIgnoreCase))
+                        expected = args[i + 1];
+                }
+                var diag = NativeRuntimeManager.GenerateDiagnosticReport(logger, isoPath, expected);
+                WriteConsole(JsonSerializer.Serialize(new
+                {
+                    war_version = DiagnosticsEngine.WarVersion,
+                    json_report = diag.JsonPath,
+                    text_report = diag.TextPath,
+                    recommended_os = diag.Hardware.RecommendedOsId,
+                    physical_boot_tested = diag.Hardware.BootTestedOnPhysicalHardware
+                }, new JsonSerializerOptions { WriteIndented = true }));
+                return 0;
+            }
+
+            case "--acl":
+            {
+                var pkg = args.Length >= 2 && !args[1].StartsWith("--", StringComparison.Ordinal) ? args[1] : null;
+                var snap = AndroidCompatLayer.CaptureSnapshot(
+                    runtimeManager.ActiveRuntime, runtimeManager.Config, logger, queryLiveRuntime: true, packageName: pkg);
+                WriteConsole(JsonSerializer.Serialize(snap, new JsonSerializerOptions { WriteIndented = true }));
+                return 0;
+            }
+
+            case "--acl-config":
+                return HandleAclConfigCommand(args, logger);
+
+            case "--compat":
+            {
+                if (args.Length < 2)
+                {
+                    var envReport = CompatibilityEngine.EvaluateEnvironment(
+                        runtimeManager.ActiveRuntime, runtimeManager.QueryHostInfo());
+                    WriteConsole(JsonSerializer.Serialize(envReport, new JsonSerializerOptions { WriteIndented = true }));
+                    return envReport.Status == ApkCompatibilityStatus.Unsupported ? 1 : 0;
+                }
+                if (SplitBundleHandler.IsBundleExtension(args[1]))
+                {
+                    var (bundle, err) = SplitBundleHandler.PrepareForInstall(args[1], apkHandler, logger);
+                    using (bundle)
+                    {
+                        if (bundle is null)
+                        {
+                            WriteConsole(JsonSerializer.Serialize(new { status = ApkCompatibilityStatus.Unknown, error = err }, new JsonSerializerOptions { WriteIndented = true }));
+                            return 1;
+                        }
+                        var report = CompatibilityEngine.EvaluatePackage(
+                            runtimeManager.ActiveRuntime, runtimeManager.QueryHostInfo(), bundle.EffectiveApk, includeLogAudit: true);
+                        WriteConsole(JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true }));
+                        return report.Status == ApkCompatibilityStatus.Unsupported ? 1 : 0;
+                    }
+                }
+                var apkMeta = apkHandler.InspectApk(args[1]);
+                var apkReport = CompatibilityEngine.EvaluatePackage(
+                    runtimeManager.ActiveRuntime, runtimeManager.QueryHostInfo(), apkMeta, includeLogAudit: true);
+                WriteConsole(JsonSerializer.Serialize(apkReport, new JsonSerializerOptions { WriteIndented = true }));
+                return apkReport.Status == ApkCompatibilityStatus.Unsupported ? 1 : 0;
+            }
+
+            case "--profile":
+            {
+                if (args.Length >= 2)
+                {
+                    var gfx = NativeBridge.ProbeGraphics();
+                    PerformanceEngine.ApplyProfile(runtimeManager.Config, args[1], gfx);
+                    RuntimeManager.SaveConfig(runtimeManager.Config);
+                    logger.Info("PerformanceEngine",
+                        $"Switched performance profile to '{PerformanceEngine.DisplayName(runtimeManager.Config.PerformanceProfile)}'.");
+                }
+                var snap = PerformanceEngine.CaptureSnapshot(runtimeManager, sampleCpu: false);
+                WriteConsole(JsonSerializer.Serialize(new
+                {
+                    active_profile = snap.ActiveProfile,
+                    active_display_name = PerformanceEngine.DisplayName(snap.ActiveProfile),
+                    recommended_profile = snap.RecommendedProfile,
+                    effective_memory_budget_mb = snap.EffectiveMemoryBudgetMb,
+                    gl_mode = runtimeManager.Config.GlMode,
+                    game_mode = runtimeManager.Config.GameMode,
+                    target_fps = runtimeManager.Config.TargetFps,
+                    disable_pack = runtimeManager.Config.DisablePack,
+                    safe_writes = runtimeManager.Config.SafeWrites,
+                    available_profiles = new[]
+                    {
+                        PerformanceEngine.ProfileUltraLightweight,
+                        PerformanceEngine.ProfileBalanced,
+                        PerformanceEngine.ProfileCompatibility
+                    }
+                }, new JsonSerializerOptions { WriteIndented = true }));
+                return 0;
+            }
+
+            case "--perf":
+            {
+                var snap = PerformanceEngine.CaptureSnapshot(runtimeManager, sampleCpu: true);
+                WriteConsole(JsonSerializer.Serialize(snap, new JsonSerializerOptions { WriteIndented = true }));
+                return 0;
+            }
+
+            case "--diagnostics":
+            {
+                ApkMetadata? diagApk = null;
+                PreparedInstallPackage? diagBundle = null;
+                try
+                {
+                    if (args.Length >= 2)
+                    {
+                        if (SplitBundleHandler.IsBundleExtension(args[1]))
+                        {
+                            (diagBundle, _) = SplitBundleHandler.PrepareForInstall(args[1], apkHandler, logger);
+                            diagApk = diagBundle?.EffectiveApk;
+                        }
+                        else
+                        {
+                            diagApk = apkHandler.InspectApk(args[1]);
+                        }
+                    }
+                    var result = DiagnosticsEngine.GenerateReport(runtimeManager, logger, diagApk);
+                    WriteConsole(JsonSerializer.Serialize(new
+                    {
+                        war_version = DiagnosticsEngine.WarVersion,
+                        json_report = result.JsonPath,
+                        text_report = result.TextPath,
+                        compatibility_status = result.Payload.Compatibility.Status,
+                        summary = result.Payload.Compatibility.Summary
+                    }, new JsonSerializerOptions { WriteIndented = true }));
+                    return 0;
+                }
+                finally
+                {
+                    diagBundle?.Dispose();
+                }
+            }
 
             case "--register":
             {
@@ -182,6 +432,30 @@ internal static class Program
                     saved = appIntegration.EnsureStartMenuShortcut(saved, exe);
                 }
                 var title = saved?.ApplicationName ?? pkg;
+                var antiCheat = CompatibilityEngine.CheckPackageAntiCheatForLaunch(pkg, runtimeDet.DataDirectoryPath);
+                if (antiCheat.Detected)
+                {
+                    logger.Warn("CompatibilityEngine", $"Pre-launch anti-cheat notice for '{pkg}': {antiCheat.WarningMessage}");
+                    var choice = MessageBoxW(
+                        IntPtr.Zero,
+                        $"{title} ({pkg})\n\n{antiCheat.WarningMessage}\n\nContinue launching anyway?",
+                        "WAR Compatibility Warning",
+                        MbIconWarning | MbYesNo | MbDefButton2);
+                    if (choice != IdYes)
+                    {
+                        logger.Info("Program", $"User cancelled launch of '{pkg}' after compatibility warning.");
+                        return 2;
+                    }
+                }
+                if (runtimeManager.ActiveRuntime is WAR.Runtime.Adapters.TinydroidRuntimeAdapter tdLaunch)
+                {
+                    var hostInfo = runtimeManager.QueryHostInfo();
+                    var gfxInfo = NativeBridge.ProbeGraphics();
+                    var devCfg = AndroidCompatLayer.LoadDeviceConfig(logger);
+                    var effCfg = AndroidCompatLayer.ApplyDeviceConfigForLaunch(
+                        runtimeManager.Config, devCfg, gfxInfo, hostInfo.TotalRamBytes, pkg);
+                    tdLaunch.SetEphemeralLaunchConfig(effCfg);
+                }
                 var startRes = await runtimeManager.ActiveRuntime.StartRuntime();
                 if (!startRes.Success)
                 {
@@ -200,6 +474,10 @@ internal static class Program
                 {
                     ShowError(launchRes.UserMessage ?? $"Failed to launch {title}.");
                     return 1;
+                }
+                if (string.Equals(pkg, AuroraManager.PackageId, StringComparison.OrdinalIgnoreCase))
+                {
+                    await AppRegistry.WatchAndSyncWhileRuntimeRunsAsync(runtimeManager.ActiveRuntime, appIntegration, exe, logger);
                 }
                 return 0;
             }
@@ -268,6 +546,12 @@ internal static class Program
                 {
                     ShowError(auroraRes.UserMessage ?? "Aurora Store setup failed.");
                 }
+                if (auroraRes.Success && !headlessAurora && !noLaunchAurora)
+                {
+                    var exe = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "WAR.exe");
+                    await AppRegistry.WatchAndSyncWhileRuntimeRunsAsync(
+                        runtimeManager.ActiveRuntime, appIntegration, exe, logger, auroraCts.Token);
+                }
                 return auroraRes.Success ? 0 : (auroraRes.IsCancelled ? 2 : 1);
             }
 
@@ -303,7 +587,9 @@ internal static class Program
 
             case "--stop-runtime":
             {
+                appIntegration.StopWindowBrander();
                 var res = await runtimeManager.ActiveRuntime.StopRuntime();
+                PerformanceEngine.CleanupStaleTempDirs(TimeSpan.FromHours(1), logger);
                 WriteConsole(res.UserMessage ?? (res.Success ? "Stopped." : "Failed."));
                 return res.Success ? 0 : 1;
             }
@@ -773,14 +1059,461 @@ internal static class Program
         return 0;
     }
 
+    private static int HandleAclConfigCommand(string[] args, Logger logger)
+    {
+        var cfg = AndroidCompatLayer.LoadDeviceConfig(logger);
+        bool changed = false;
+
+        for (int i = 1; i < args.Length; i++)
+        {
+            var flag = args[i].ToLowerInvariant();
+            string? Next() => (i + 1 < args.Length) ? args[++i] : null;
+
+            switch (flag)
+            {
+                case "--reset":
+                    cfg = new AclDeviceConfig();
+                    changed = true;
+                    break;
+
+                case "--size":
+                {
+                    var v = Next();
+                    if (string.IsNullOrWhiteSpace(v)) { WriteConsole("Error: --size requires WxH or 'auto'."); return 2; }
+                    cfg.DisplaySize = v.Equals("auto", StringComparison.OrdinalIgnoreCase) ? null : v;
+                    changed = true;
+                    break;
+                }
+
+                case "--dpi":
+                {
+                    var v = Next();
+                    if (v is not null && v.Equals("auto", StringComparison.OrdinalIgnoreCase))
+                        cfg.DisplayDpi = null;
+                    else if (int.TryParse(v, out var dpi) && dpi is >= 120 and <= 640)
+                        cfg.DisplayDpi = dpi;
+                    else { WriteConsole("Error: --dpi must be 120..640 or 'auto'."); return 2; }
+                    changed = true;
+                    break;
+                }
+
+                case "--locale":
+                {
+                    var v = Next();
+                    if (string.IsNullOrWhiteSpace(v)) { WriteConsole("Error: --locale requires e.g. en-US or 'auto'."); return 2; }
+                    cfg.Locale = v.Equals("auto", StringComparison.OrdinalIgnoreCase) ? null : v;
+                    changed = true;
+                    break;
+                }
+
+                case "--tz":
+                {
+                    var v = Next();
+                    if (string.IsNullOrWhiteSpace(v)) { WriteConsole("Error: --tz requires timezone name or 'auto'."); return 2; }
+                    cfg.Timezone = v.Equals("auto", StringComparison.OrdinalIgnoreCase) ? null : v;
+                    changed = true;
+                    break;
+                }
+
+                case "--app-gl":
+                {
+                    var pkg = Next();
+                    var mode = Next()?.ToLowerInvariant();
+                    if (string.IsNullOrWhiteSpace(pkg) || mode is not ("auto" or "gpu" or "cpu"))
+                    {
+                        WriteConsole("Error: --app-gl requires <package> <auto|gpu|cpu>.");
+                        return 2;
+                    }
+                    if (!cfg.PerAppOverrides.TryGetValue(pkg, out var ov)) cfg.PerAppOverrides[pkg] = ov = new AclAppOverride();
+                    ov.GlMode = mode;
+                    changed = true;
+                    break;
+                }
+
+                case "--app-fps":
+                {
+                    var pkg = Next();
+                    var fpsRaw = Next();
+                    if (string.IsNullOrWhiteSpace(pkg) || string.IsNullOrWhiteSpace(fpsRaw))
+                    {
+                        WriteConsole("Error: --app-fps requires <package> <15..240|auto>.");
+                        return 2;
+                    }
+                    if (!cfg.PerAppOverrides.TryGetValue(pkg, out var ov)) cfg.PerAppOverrides[pkg] = ov = new AclAppOverride();
+                    if (fpsRaw.Equals("auto", StringComparison.OrdinalIgnoreCase)) ov.TargetFps = null;
+                    else if (int.TryParse(fpsRaw, out var fps) && fps is >= 15 and <= 240) ov.TargetFps = fps;
+                    else { WriteConsole("Error: --app-fps must be 15..240 or 'auto'."); return 2; }
+                    changed = true;
+                    break;
+                }
+
+                default:
+                    WriteConsole($"Unknown --acl-config flag '{flag}'.");
+                    return 2;
+            }
+        }
+
+        if (changed)
+        {
+            AndroidCompatLayer.SaveDeviceConfig(cfg);
+            WriteConsole($"Saved WAR-ACL device configuration to {AndroidCompatLayer.GetDeviceConfigPath()}");
+        }
+
+        WriteConsole(JsonSerializer.Serialize(new
+        {
+            config_path = AndroidCompatLayer.GetDeviceConfigPath(),
+            note = "Display/locale/timezone preferences are kept strictly separate from real hardware identity.",
+            device_config = cfg
+        }, new JsonSerializerOptions { WriteIndented = true }));
+        return 0;
+    }
+
+    private static int HandleInfoCommand(RuntimeManager runtimeManager, Logger logger, string[] args)
+    {
+        bool asJson = args.Any(a => a.Equals("--json", StringComparison.OrdinalIgnoreCase));
+        var st = runtimeManager.GetStatus();
+        var perf = PerformanceEngine.CaptureSnapshot(runtimeManager, sampleCpu: false);
+        var gfx = NativeBridge.ProbeGraphics();
+        var baseDir = AppContext.BaseDirectory;
+        var tools = new Dictionary<string, bool>(StringComparer.Ordinal)
+        {
+            ["WAR.exe"] = File.Exists(Path.Combine(baseDir, "WAR.exe")),
+            ["store.exe"] = File.Exists(Path.Combine(baseDir, "store.exe")),
+            ["WAR-Uninstaller.exe"] = File.Exists(Path.Combine(baseDir, "WAR-Uninstaller.exe")),
+            ["war-window.exe"] = File.Exists(Path.Combine(baseDir, "war-window.exe")),
+            ["installer/WARInstaller.exe"] = File.Exists(Path.Combine(baseDir, "installer", "WARInstaller.exe")),
+            ["Android.engine/tinydroid.exe"] = st.Detected
+        };
+        AppRegistry.EnsureInitialized();
+        var appCount = AppRegistry.ListAll().Count;
+
+        if (asJson)
+        {
+            WriteConsole(JsonSerializer.Serialize(new
+            {
+                name = "Win-Android Runtime (WAR)",
+                version = DiagnosticsEngine.WarVersion,
+                release_title = DiagnosticsEngine.ReleaseTitle,
+                developer = "Paras Tech Industries",
+                repository = "https://github.com/PythonDevParas/Windows-Android-Runtime",
+                update_endpoint = UpdateManager.DefaultEndpointUrl,
+                install_dir = baseDir,
+                data_dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WAR"),
+                runtime = st,
+                registered_apps = appCount,
+                host = perf,
+                graphics = gfx,
+                components = tools,
+                log_path = logger.LogPath
+            }, new JsonSerializerOptions { WriteIndented = true }));
+            return 0;
+        }
+
+        var lines = new List<string>
+        {
+            "==========================================================",
+            $"  Win-Android Runtime (WAR) v{DiagnosticsEngine.WarVersion}",
+            $"  {DiagnosticsEngine.ReleaseTitle}",
+            "  Developer : Paras Tech Industries",
+            "  Repo      : https://github.com/PythonDevParas/Windows-Android-Runtime",
+            $"  Updates   : {UpdateManager.DefaultEndpointUrl}",
+            "==========================================================",
+            $"  Install Dir    : {baseDir}",
+            $"  User Data Dir  : {Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WAR")}",
+            $"  Runtime Engine : {st.RuntimeId} v{st.Version ?? "unknown"} (detected={st.Detected}, running={st.IsRunning})",
+            $"  Android API    : API 30 / Android 11 (arm64-v8a)",
+            $"  Storage Dir    : {st.DataDirectoryPath ?? "not found"}",
+            $"  Installed Apps : {appCount} registered in SQLite registry.db",
+            $"  Perf Profile   : {PerformanceEngine.DisplayName(perf.ActiveProfile)} (budget={(perf.EffectiveMemoryBudgetMb?.ToString() ?? "unlimited")} MB)",
+            $"  Host CPU/RAM   : {perf.CpuArchitecture}, {perf.LogicalCpuCount} core(s), {perf.AvailableRamMb:0} MB free / {perf.TotalRamMb:0} MB total",
+            $"  Graphics       : {(gfx.GlAvailable ? $"{gfx.GlRenderer} (GL {gfx.GlMajor}.{gfx.GlMinor}, GLES3 offload={gfx.SupportsGles3Offload})" : "unavailable")}",
+            $"  Components     : {string.Join(", ", tools.Select(kv => $"{kv.Key}={(kv.Value ? "OK" : "MISSING")}"))}",
+            $"  Log File       : {logger.LogPath}",
+            "",
+            "  Commands: --info | --v | --android | --test | --update | --compat | --acl | --wnr-hw | --help"
+        };
+        WriteConsole(string.Join(Environment.NewLine, lines));
+        return 0;
+    }
+
+    private static async Task<int> HandleAndroidCommandAsync(
+        RuntimeManager runtimeManager,
+        AppIntegrationManager appIntegration,
+        Logger logger)
+    {
+        var runtime = runtimeManager.ActiveRuntime;
+        var det = runtime.DetectRuntime();
+        if (!det.Found)
+        {
+            var msg = det.ErrorMessage ?? "Embedded Android runtime (Android.engine\\tinydroid.exe) was not found.";
+            logger.Error("Program", msg);
+            WriteConsole($"ERROR: {msg}");
+            return 1;
+        }
+
+        if (runtime is WAR.Runtime.Adapters.TinydroidRuntimeAdapter td)
+        {
+            var host = runtimeManager.QueryHostInfo();
+            var gfx = NativeBridge.ProbeGraphics();
+            var devCfg = AndroidCompatLayer.LoadDeviceConfig(logger);
+            var effCfg = AndroidCompatLayer.ApplyDeviceConfigForLaunch(
+                runtimeManager.Config, devCfg, gfx, host.TotalRamBytes);
+            td.SetEphemeralLaunchConfig(effCfg);
+        }
+
+        // Stop any stale app-specific window brander so the Android home screen shows cleanly.
+        appIntegration.StopWindowBrander();
+        var startRes = await runtime.StartRuntime();
+        if (!startRes.Success)
+        {
+            WriteConsole($"ERROR: {startRes.UserMessage ?? "Failed to start Android runtime."}");
+            return 1;
+        }
+
+        var connRes = await runtime.ConnectADB();
+        var st = runtime.GetRuntimeStatus();
+        if (st.ProcessId.HasValue)
+        {
+            NativeBridge.ActivateWindow(st.ProcessId.Value);
+        }
+
+        WriteConsole(
+            $"Android runtime is running (Tinydroid v{st.Version ?? "unknown"}, API 30 / Android 11, arm64-v8a, " +
+            $"PID={st.ProcessId?.ToString() ?? "?"}, ADB={(connRes.Success ? $"127.0.0.1:{st.AdbPort} ready" : "pending")}).");
+        return 0;
+    }
+
+    private static int HandleSelfTestCommand(RuntimeManager runtimeManager, Logger logger)
+    {
+        int passed = 0, failed = 0, warned = 0;
+        void Pass(string name, string detail) { passed++; WriteConsole($"  [PASS] {name}: {detail}"); }
+        void Warn(string name, string detail) { warned++; WriteConsole($"  [WARN] {name}: {detail}"); }
+        void Fail(string name, string detail) { failed++; WriteConsole($"  [FAIL] {name}: {detail}"); }
+
+        WriteConsole($"WAR v{DiagnosticsEngine.WarVersion} Self-Test");
+        WriteConsole(new string('-', 56));
+
+        var baseDir = AppContext.BaseDirectory;
+        var st = runtimeManager.GetStatus();
+        if (st.Detected) Pass("Android.engine", $"Found Tinydroid v{st.Version ?? "unknown"} at {st.ExecutablePath}");
+        else Fail("Android.engine", "Missing Android.engine\\tinydroid.exe or image\\system\\");
+
+        foreach (var rel in new[] { "store.exe", "WAR-Uninstaller.exe", "war-window.exe", Path.Combine("installer", "WARInstaller.exe") })
+        {
+            var full = Path.Combine(baseDir, rel);
+            if (File.Exists(full)) Pass(rel, $"{new FileInfo(full).Length} bytes");
+            else Warn(rel, "Missing from install folder");
+        }
+
+        try
+        {
+            var host = runtimeManager.QueryHostInfo();
+            var arch = NativeBridge.GetCpuArchitecture();
+            var cpu = NativeBridge.SampleSystemCpuPercent(80);
+            var (ws, _) = NativeBridge.GetProcessMemoryBytes((uint)Environment.ProcessId);
+            if (host.TotalRamBytes > 0 && host.LogicalCpuCount > 0 && ws > 0)
+                Pass("WAR.Native.C.dll", $"{arch}, {host.LogicalCpuCount} cores, {host.TotalRamMb:0} MB RAM, CPU={cpu:0.0}%, self={ws / (1024 * 1024)} MB");
+            else
+                Fail("WAR.Native.C.dll", "Returned invalid host metrics");
+        }
+        catch (Exception ex) { Fail("WAR.Native.C.dll", ex.Message); }
+
+        try
+        {
+            var gfx = NativeBridge.ProbeGraphics();
+            if (!string.IsNullOrWhiteSpace(gfx.Recommendation))
+                Pass("GraphicsProbe", $"GL={gfx.GlAvailable} v{gfx.GlMajor}.{gfx.GlMinor} '{gfx.GlRenderer}', GLES3_offload={gfx.SupportsGles3Offload}, Vulkan={gfx.VulkanAvailable}");
+            else
+                Fail("GraphicsProbe", "Empty probe result");
+        }
+        catch (Exception ex) { Fail("GraphicsProbe", ex.Message); }
+
+        try
+        {
+            var acl = AndroidCompatLayer.CaptureSnapshot(runtimeManager.ActiveRuntime, runtimeManager.Config, logger, queryLiveRuntime: false);
+            if (acl.AntiCheatBoundary.IsVirtualized && !acl.AntiCheatBoundary.SpoofsHardwareIdentity)
+                Pass("WAR-ACL", $"API {acl.SystemInfo.AndroidApiLevel}, {acl.SystemInfo.ScreenWidth}x{acl.SystemInfo.ScreenHeight}@{acl.SystemInfo.DisplayDpi}dpi, SIMD=[{string.Join(",", acl.Hardware.CpuSimdFeatures)}]");
+            else
+                Fail("WAR-ACL", "Invalid anti-cheat boundary flags");
+        }
+        catch (Exception ex) { Fail("WAR-ACL", ex.Message); }
+
+        try
+        {
+            var wnr = NativeRuntimeManager.AssessHardware();
+            if (!string.IsNullOrWhiteSpace(wnr.CpuBrand) && wnr.FixedVolumes.Count > 0)
+                Pass("WNR Probe", $"{wnr.CpuBrand}, {wnr.FirmwareMode}, x86_64-v2={wnr.SupportsX86_64V2}, rec={wnr.RecommendedOsId}");
+            else
+                Fail("WNR Probe", "Incomplete hardware probe");
+        }
+        catch (Exception ex) { Fail("WNR Probe", ex.Message); }
+
+        if (AppRegistry.EnsureInitialized())
+            Pass("SQLite Registry", $"{AppRegistry.ListAll().Count} app(s) in {AppRegistry.GetDatabasePath()}");
+        else
+            Fail("SQLite Registry", "Failed to initialize winsqlite3 database");
+
+        try
+        {
+            var tmpDir = NativeBridge.CreateSecureTempDir("selftest");
+            if (!string.IsNullOrWhiteSpace(tmpDir) && Directory.Exists(tmpDir))
+            {
+                Directory.Delete(tmpDir, recursive: true);
+                Pass("Storage Write", "Secure temp dir create/delete succeeded");
+            }
+            else
+            {
+                Fail("Storage Write", "Could not create temp directory");
+            }
+        }
+        catch (Exception ex) { Fail("Storage Write", ex.Message); }
+
+        if (st.IsRunning)
+        {
+            var (rc, _, abb) = NativeBridge.ProbeAdb(runtimeManager.Config.AdbPort, 800);
+            if (rc == 0) Pass("ADB Loopback", $"Connected on 127.0.0.1:{runtimeManager.Config.AdbPort} (abb_exec={abb})");
+            else Warn("ADB Loopback", $"Runtime is running but ADB returned rc={rc}");
+        }
+        else
+        {
+            Pass("ADB Loopback", "Skipped (runtime is idle — run WAR.exe --android to boot)");
+        }
+
+        if (UpdateManager.IsTrustedHttpsEndpoint(UpdateManager.DefaultEndpointUrl))
+            Pass("Update Endpoint", UpdateManager.DefaultEndpointUrl);
+        else
+            Fail("Update Endpoint", "Invalid endpoint URL");
+
+        WriteConsole(new string('-', 56));
+        WriteConsole($"Summary: {passed} passed, {warned} warning(s), {failed} failed.");
+        return failed == 0 ? 0 : 1;
+    }
+
+    private static async Task<int> HandleUpdateCommandAsync(string[] args, Logger logger)
+    {
+        bool checkOnly = args.Any(a => a.Equals("--check", StringComparison.OrdinalIgnoreCase));
+        bool applyYes = args.Any(a => a.Equals("--apply", StringComparison.OrdinalIgnoreCase) || a.Equals("--yes", StringComparison.OrdinalIgnoreCase) || a.Equals("-y", StringComparison.OrdinalIgnoreCase));
+        bool dryRun = args.Any(a => a.Equals("--dry-run", StringComparison.OrdinalIgnoreCase));
+        string? endpoint = null;
+        string? targetVer = null;
+
+        for (int i = 1; i < args.Length - 1; i++)
+        {
+            if (args[i].Equals("--url", StringComparison.OrdinalIgnoreCase)) endpoint = args[i + 1];
+            else if (args[i].Equals("--to", StringComparison.OrdinalIgnoreCase)) targetVer = args[i + 1];
+        }
+
+        WriteConsole($"WAR Updater — Current version: v{DiagnosticsEngine.WarVersion}");
+        WriteConsole($"Checking endpoint: {endpoint ?? UpdateManager.DefaultEndpointUrl}");
+
+        var res = await UpdateManager.CheckForUpdatesAsync(endpoint, DiagnosticsEngine.WarVersion);
+        if (!res.Success)
+        {
+            logger.Warn("UpdateManager", res.ErrorMessage ?? "Update check failed.");
+            WriteConsole($"ERROR: {res.ErrorMessage}");
+            return 1;
+        }
+
+        WriteConsole($"Latest published version: v{res.LatestVersion ?? "unknown"}");
+        if (res.NewerReleases.Count == 0)
+        {
+            WriteConsole($"You are already up to date (WAR v{res.CurrentVersion}).");
+            return 0;
+        }
+
+        WriteConsole("");
+        WriteConsole("Newer update(s) available:");
+        for (int i = 0; i < res.NewerReleases.Count; i++)
+        {
+            var r = res.NewerReleases[i];
+            WriteConsole($"  [{i + 1}] v{r.Version} — {r.Title} ({r.ReleasedAt})");
+            if (!string.IsNullOrWhiteSpace(r.Notes))
+                WriteConsole($"      {r.Notes}");
+            WriteConsole($"      ZIP: {r.ZipUrl}");
+        }
+
+        if (checkOnly) return 0;
+
+        WarReleaseEntry? chosen = null;
+        if (!string.IsNullOrWhiteSpace(targetVer))
+        {
+            chosen = res.NewerReleases.FirstOrDefault(r =>
+                string.Equals(r.Version.TrimStart('v', 'V'), targetVer.TrimStart('v', 'V'), StringComparison.OrdinalIgnoreCase));
+            if (chosen is null)
+            {
+                WriteConsole($"ERROR: Requested newer version '{targetVer}' was not found in the update list.");
+                return 2;
+            }
+        }
+        else
+        {
+            chosen = res.NewerReleases[0];
+        }
+
+        if (!applyYes && !dryRun)
+        {
+            if (Console.IsInputRedirected)
+            {
+                WriteConsole("Run 'WAR.exe --update --apply' to generate and run %USERPROFILE%\\.war.update\\update.bat (installed apps are preserved).");
+                return 0;
+            }
+            WriteConsole("");
+            Console.Write($"Download and install WAR v{chosen.Version} now? Installed apps will be kept. [y/N]: ");
+            var answer = Console.ReadLine()?.Trim();
+            if (!string.Equals(answer, "y", StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(answer, "yes", StringComparison.OrdinalIgnoreCase))
+            {
+                WriteConsole("Update cancelled.");
+                return 0;
+            }
+        }
+
+        var installDir = Path.GetFullPath(AppContext.BaseDirectory);
+        var batPath = UpdateManager.GenerateUpdateBatchFile(chosen, installDir);
+        logger.Info("UpdateManager", $"Generated update script '{batPath}' for WAR v{chosen.Version} -> '{installDir}'.");
+        WriteConsole($"Generated update script: {batPath}");
+
+        if (dryRun)
+        {
+            WriteConsole("Dry-run complete: update.bat was created but not executed.");
+            return 0;
+        }
+
+        if (!UpdateManager.LaunchUpdateBatch(batPath))
+        {
+            WriteConsole($"ERROR: Could not start '{batPath}'. You can run it manually.");
+            return 1;
+        }
+
+        WriteConsole("Updater launched in a new window. Closing WAR.exe so files can update safely...");
+        return 0;
+    }
+
     private static string GetHelpText() =>
         """
-        Win-Android Runtime (WAR) - Lightweight Windows APK Installer
+        Win-Android Runtime (WAR) 1.0.2 - Paras Tech Industries
 
         Usage:
           WAR.exe <file.apk|file.xapk|file.apks|file.apkm> [--no-launch] [--headless]
           WAR.exe --launch <package.name>
           WAR.exe --package <package.name>
+          WAR.exe --info [--json]
+          WAR.exe --v | --version
+          WAR.exe --android
+          WAR.exe --test
+          WAR.exe --update [--check] [--apply] [--dry-run] [--to <version>] [--url <https-url>]
+          WAR.exe --runtimes
+          WAR.exe --wnr-status
+          WAR.exe --wnr-hw
+          WAR.exe --wnr-catalog
+          WAR.exe --wnr-verify-iso <file.iso> [--sha256 <hex>]
+          WAR.exe --wnr-diagnostics [<file.iso>] [--sha256 <hex>]
+          WAR.exe --acl [<package.name>]
+          WAR.exe --acl-config [--size WxH|auto] [--dpi N|auto] [--locale xx-YY|auto] [--tz <name>|auto] [--app-gl <pkg> auto|gpu|cpu] [--app-fps <pkg> <N|auto>] [--reset]
+          WAR.exe --compat [<file.apk|file.xapk|file.apks|file.apkm>]
+          WAR.exe --profile [ultra_lightweight|balanced|compatibility]
+          WAR.exe --perf
+          WAR.exe --diagnostics [<file.apk|file.xapk|file.apks|file.apkm>]
           WAR.exe --aurora [--headless] [--no-launch]
           WAR.exe --aurora-status [--offline]
           WAR.exe --aurora-update [--headless] [--no-launch]
@@ -797,6 +1530,7 @@ internal static class Program
           WAR.exe --list-apps
           WAR.exe --uninstall-app <package.name>
           WAR.exe --stop-runtime
+          WAR.exe --version
           WAR.exe --help
         """;
 

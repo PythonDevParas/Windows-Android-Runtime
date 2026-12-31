@@ -28,6 +28,14 @@ between three local processes (`WAR.exe`, `WAR.Native.dll`, and `WAR.Installer`)
   silently grants dangerous Android permissions.
 - **Telemetry off by default for runtime:** WAR passes `--no-stats` when launching
   Tinydroid by default.
+- **WNR disk & firmware safety:** WAR Native Runtime (`WNR`) probes firmware,
+  Secure Boot, storage, and USB drives strictly read-only. `prepare_wnr_usb.ps1`
+  defaults to `-DryRun`, never writes to fixed/system disks, and never modifies
+  Windows partitions or UEFI settings automatically. User-supplied ISOs are
+  verified for ISO 9660 (`CD001`), El Torito boot record, and SHA-256 checksum.
+- **Anti-cheat & identity transparency:** WAR and WAR-ACL never hide
+  virtualization, spoof hardware IDs, inject code, modify game APKs, or bypass
+  anti-cheat systems.
 
 ## Known Limitations
 

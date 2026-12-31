@@ -76,29 +76,87 @@ public sealed class AppIntegrationManager
         return record;
     }
 
-    public SavedAppRecord EnsureStartMenuShortcut(SavedAppRecord record, string warExePath)
+    public SavedAppRecord EnsureStartMenuShortcut(SavedAppRecord record, string warExePath) =>
+        EnsureAppShortcuts(record, warExePath, createDesktopShortcut: false);
+
+    public SavedAppRecord EnsureAppShortcuts(
+        SavedAppRecord record,
+        string warExePath,
+        bool createDesktopShortcut = true,
+        string? launchArgsOverride = null)
     {
-        if (!string.IsNullOrWhiteSpace(record.StartMenuShortcutPath) && File.Exists(record.StartMenuShortcutPath))
+        var desktopPath = record.ShortcutPath;
+        var startMenuPath = record.StartMenuShortcutPath;
+        bool changed = false;
+
+        if (createDesktopShortcut &&
+            (string.IsNullOrWhiteSpace(desktopPath) || !File.Exists(desktopPath)))
+        {
+            var createdDesktop = CreateDesktopShortcut(
+                appName: record.ApplicationName,
+                packageName: record.PackageName,
+                warExePath: warExePath,
+                iconPath: record.IconPath,
+                launchArgsOverride: launchArgsOverride);
+            if (!string.IsNullOrWhiteSpace(createdDesktop))
+            {
+                desktopPath = createdDesktop;
+                changed = true;
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(startMenuPath) || !File.Exists(startMenuPath))
+        {
+            var createdStartMenu = CreateStartMenuShortcut(
+                appName: record.ApplicationName,
+                packageName: record.PackageName,
+                warExePath: warExePath,
+                iconPath: record.IconPath,
+                launchArgsOverride: launchArgsOverride);
+            if (!string.IsNullOrWhiteSpace(createdStartMenu))
+            {
+                startMenuPath = createdStartMenu;
+                changed = true;
+            }
+        }
+
+        if (!changed)
         {
             return record;
         }
 
-        var startMenuShortcutPath = CreateStartMenuShortcut(
-            appName: record.ApplicationName,
-            packageName: record.PackageName,
-            warExePath: warExePath,
-            iconPath: record.IconPath);
-
-        if (string.IsNullOrWhiteSpace(startMenuShortcutPath))
+        var updated = record with
         {
-            return record;
-        }
-
-        var updated = record with { StartMenuShortcutPath = startMenuShortcutPath };
+            ShortcutPath = desktopPath,
+            StartMenuShortcutPath = startMenuPath
+        };
         var appDir = GetAppDirectory(record.PackageName);
         Directory.CreateDirectory(appDir);
         SaveAppRecord(appDir, record.PackageName, updated);
         return updated;
+    }
+
+    public static string? ConvertPngToIcoFile(string pngPath, string outputIcoPath)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(pngPath) || !File.Exists(pngPath))
+                return null;
+
+            var fi = new FileInfo(pngPath);
+            if (fi.Length <= 0 || fi.Length > 4 * 1024 * 1024)
+                return null;
+
+            var png = File.ReadAllBytes(pngPath);
+            var outDir = Path.GetDirectoryName(outputIcoPath);
+            if (!string.IsNullOrWhiteSpace(outDir))
+                Directory.CreateDirectory(outDir);
+            return WritePngAsIco(png, outputIcoPath);
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     public int SyncAllStartMenuShortcuts(string warExePath)
@@ -238,6 +296,20 @@ public sealed class AppIntegrationManager
         _ = NativeBridge.SpawnProcess(helper, ["--hide"], Path.GetDirectoryName(helper));
     }
 
+    public void StopWindowBrander()
+    {
+        var helper = FindWindowHelperExe();
+        if (helper is null) return;
+        _ = NativeBridge.SpawnProcess(helper, ["--stop"], Path.GetDirectoryName(helper));
+    }
+
+    public void CloseRuntimeWindow()
+    {
+        var helper = FindWindowHelperExe();
+        if (helper is null) return;
+        _ = NativeBridge.SpawnProcess(helper, ["--close"], Path.GetDirectoryName(helper));
+    }
+
     private string? ExtractIconAsIco(string apkPath, string entryPath, string outputIcoPath)
     {
         try
@@ -250,38 +322,41 @@ public sealed class AppIntegrationManager
 
             using var ms = new MemoryStream();
             using (var es = entry.Open()) es.CopyTo(ms);
-            var png = ms.ToArray();
-
-            if (png.Length < 24 || png[0] != 0x89 || png[1] != 0x50 || png[2] != 0x4E || png[3] != 0x47)
-                return null;
-
-            int width = (png[16] << 24) | (png[17] << 16) | (png[18] << 8) | png[19];
-            int height = (png[20] << 24) | (png[21] << 16) | (png[22] << 8) | png[23];
-            if (width <= 0 || height <= 0 || width > 512 || height > 512)
-                return null;
-
-            // Write PNG-backed Windows ICO container (6-byte header + 16-byte directory + raw PNG).
-            using var outStream = new FileStream(outputIcoPath, FileMode.Create, FileAccess.Write, FileShare.None);
-            using var bw = new BinaryWriter(outStream);
-            bw.Write((ushort)0);                  // reserved
-            bw.Write((ushort)1);                  // type = icon
-            bw.Write((ushort)1);                  // count = 1
-            bw.Write((byte)(width >= 256 ? 0 : width));
-            bw.Write((byte)(height >= 256 ? 0 : height));
-            bw.Write((byte)0);                    // palette colors
-            bw.Write((byte)0);                    // reserved
-            bw.Write((ushort)1);                  // color planes
-            bw.Write((ushort)32);                 // bits per pixel
-            bw.Write((uint)png.Length);           // image byte length
-            bw.Write((uint)22);                   // offset to image bytes
-            bw.Write(png);
-            return outputIcoPath;
+            return WritePngAsIco(ms.ToArray(), outputIcoPath);
         }
         catch (Exception ex)
         {
             _logger.Warn("AppIntegration", $"Icon extraction failed for '{entryPath}': {ex.Message}");
             return null;
         }
+    }
+
+    private static string? WritePngAsIco(byte[] png, string outputIcoPath)
+    {
+        if (png.Length < 24 || png[0] != 0x89 || png[1] != 0x50 || png[2] != 0x4E || png[3] != 0x47)
+            return null;
+
+        int width = (png[16] << 24) | (png[17] << 16) | (png[18] << 8) | png[19];
+        int height = (png[20] << 24) | (png[21] << 16) | (png[22] << 8) | png[23];
+        if (width <= 0 || height <= 0 || width > 512 || height > 512)
+            return null;
+
+        // Write PNG-backed Windows ICO container (6-byte header + 16-byte directory + raw PNG).
+        using var outStream = new FileStream(outputIcoPath, FileMode.Create, FileAccess.Write, FileShare.None);
+        using var bw = new BinaryWriter(outStream);
+        bw.Write((ushort)0);                  // reserved
+        bw.Write((ushort)1);                  // type = icon
+        bw.Write((ushort)1);                  // count = 1
+        bw.Write((byte)(width >= 256 ? 0 : width));
+        bw.Write((byte)(height >= 256 ? 0 : height));
+        bw.Write((byte)0);                    // palette colors
+        bw.Write((byte)0);                    // reserved
+        bw.Write((ushort)1);                  // color planes
+        bw.Write((ushort)32);                 // bits per pixel
+        bw.Write((uint)png.Length);           // image byte length
+        bw.Write((uint)22);                   // offset to image bytes
+        bw.Write(png);
+        return outputIcoPath;
     }
 
     private string? CreateDesktopShortcut(string appName, string packageName, string warExePath, string? iconPath, string? launchArgsOverride = null)

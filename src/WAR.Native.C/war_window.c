@@ -120,6 +120,56 @@ static void signal_previous_keeper(HANDLE stop_event) {
     }
 }
 
+static void stop_active_keeper_only(void) {
+    HANDLE stop_event = OpenEventW(EVENT_MODIFY_STATE, FALSE, STOP_EVENT_NAME);
+    if (stop_event) {
+        SetEvent(stop_event);
+        CloseHandle(stop_event);
+    }
+}
+
+static int is_pid_alive(DWORD pid) {
+    if (pid == 0) return 0;
+    HANDLE hp = OpenProcess(SYNCHRONIZE, FALSE, pid);
+    if (!hp) return 0;
+    DWORD w = WaitForSingleObject(hp, 0);
+    CloseHandle(hp);
+    return w == WAIT_TIMEOUT ? 1 : 0;
+}
+
+static void send_icon_safe(HWND hwnd, WPARAM slot, HICON icon) {
+    if (!hwnd || !icon || !IsWindow(hwnd)) return;
+    DWORD_PTR ignored = 0;
+    SendMessageTimeoutW(hwnd, WM_SETICON, slot, (LPARAM)icon, SMTO_ABORTIFHUNG | SMTO_NORMAL, 250, &ignored);
+}
+
+static int window_has_icon(HWND hwnd, WPARAM slot) {
+    if (!hwnd || !IsWindow(hwnd)) return 0;
+    DWORD_PTR res = 0;
+    if (!SendMessageTimeoutW(hwnd, WM_GETICON, slot, 0, SMTO_ABORTIFHUNG | SMTO_NORMAL, 200, &res)) {
+        return 1; /* Window busy/hung: avoid spamming WM_SETICON. */
+    }
+    return res != 0;
+}
+
+static void load_fallback_war_icons(HICON* out_big, HICON* out_small) {
+    wchar_t self_path[MAX_PATH];
+    if (GetModuleFileNameW(NULL, self_path, MAX_PATH) == 0) return;
+    wchar_t* slash = wcsrchr(self_path, L'\\');
+    if (!slash) return;
+    *slash = L'\0';
+    wchar_t war_exe[MAX_PATH];
+    if (swprintf_s(war_exe, MAX_PATH, L"%ls\\WAR.exe", self_path) < 0) return;
+    HICON big = NULL;
+    HICON sm = NULL;
+    if (ExtractIconExW(war_exe, 0, &big, &sm, 1) > 0) {
+        if (out_big && !*out_big) *out_big = big;
+        else if (big) DestroyIcon(big);
+        if (out_small && !*out_small) *out_small = sm;
+        else if (sm) DestroyIcon(sm);
+    }
+}
+
 static HWND find_tinydroid_window(void) {
     HWND hwnd = NULL;
     HWND fallback = NULL;
@@ -138,17 +188,22 @@ static void apply_branding(HWND hwnd, const wchar_t* title, HICON icon_big, HICO
     if (title && title[0]) {
         wchar_t current[256];
         current[0] = L'\0';
-        GetWindowTextW(hwnd, current, 256);
-        if (wcscmp(current, title) != 0) {
-            SetWindowTextW(hwnd, title);
+        DWORD_PTR len_out = 0;
+        if (SendMessageTimeoutW(hwnd, WM_GETTEXT, 256, (LPARAM)current,
+                                SMTO_ABORTIFHUNG | SMTO_NORMAL, 200, &len_out)) {
+            if (wcscmp(current, title) != 0) {
+                DWORD_PTR ignored = 0;
+                SendMessageTimeoutW(hwnd, WM_SETTEXT, 0, (LPARAM)title,
+                                    SMTO_ABORTIFHUNG | SMTO_NORMAL, 250, &ignored);
+            }
         }
     }
 
     if (icon_big) {
-        SendMessageW(hwnd, WM_SETICON, ICON_BIG, (LPARAM)icon_big);
+        send_icon_safe(hwnd, ICON_BIG, icon_big);
     }
     if (icon_small) {
-        SendMessageW(hwnd, WM_SETICON, ICON_SMALL, (LPARAM)icon_small);
+        send_icon_safe(hwnd, ICON_SMALL, icon_small);
     }
 }
 
@@ -170,6 +225,24 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nSho
         HWND hwnd = NULL;
         while ((hwnd = FindWindowExW(NULL, hwnd, TINYDROID_CLASS, NULL)) != NULL) {
             ShowWindow(hwnd, SW_MINIMIZE);
+        }
+        LocalFree(argv);
+        return 0;
+    }
+
+    /* Optional one-shot mode: war-window.exe --stop (cleanly stop background brander) */
+    if (wcscmp(argv[1], L"--stop") == 0) {
+        stop_active_keeper_only();
+        LocalFree(argv);
+        return 0;
+    }
+
+    /* Optional one-shot mode: war-window.exe --close (close runtime window + stop brander) */
+    if (wcscmp(argv[1], L"--close") == 0) {
+        stop_active_keeper_only();
+        HWND hwnd = NULL;
+        while ((hwnd = FindWindowExW(NULL, hwnd, TINYDROID_CLASS, NULL)) != NULL) {
+            PostMessageW(hwnd, WM_CLOSE, 0, 0);
         }
         LocalFree(argv);
         return 0;
@@ -198,10 +271,14 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nSho
         icon_big = (HICON)LoadImageW(NULL, icon_path, IMAGE_ICON, cx_big, cy_big, LR_LOADFROMFILE);
         icon_small = (HICON)LoadImageW(NULL, icon_path, IMAGE_ICON, cx_sm, cy_sm, LR_LOADFROMFILE);
     }
+    if (!icon_big || !icon_small) {
+        load_fallback_war_icons(&icon_big, &icon_small);
+    }
 
     ULONGLONG start_tick = GetTickCount64();
     ULONGLONG last_seen_tick = 0;
     HWND last_hwnd = NULL;
+    DWORD owner_pid = 0;
     int seen_once = 0;
     int brought_to_front = 0;
     rgn_state_t rgn_state;
@@ -220,26 +297,34 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nSho
             last_hwnd = hwnd;
             last_seen_tick = now;
             seen_once = 1;
+            GetWindowThreadProcessId(hwnd, &owner_pid);
 
             if (!brought_to_front || is_new_window) {
                 /* Only restore/focus on initial launch so user can minimize freely afterward. */
                 if (!brought_to_front) {
                     ShowWindow(hwnd, SW_RESTORE);
+                    BringWindowToTop(hwnd);
                     SetForegroundWindow(hwnd);
                     brought_to_front = 1;
                 }
-                if (icon_big) SendMessageW(hwnd, WM_SETICON, ICON_BIG, (LPARAM)icon_big);
-                if (icon_small) SendMessageW(hwnd, WM_SETICON, ICON_SMALL, (LPARAM)icon_small);
+                send_icon_safe(hwnd, ICON_BIG, icon_big);
+                send_icon_safe(hwnd, ICON_SMALL, icon_small);
             }
 
-            apply_branding(hwnd, app_title, is_new_window ? icon_big : NULL, is_new_window ? icon_small : NULL);
+            HICON reapply_big = (!is_new_window && !window_has_icon(hwnd, ICON_BIG)) ? icon_big : NULL;
+            HICON reapply_sm = (!is_new_window && !window_has_icon(hwnd, ICON_SMALL)) ? icon_small : NULL;
+            apply_branding(hwnd, app_title, reapply_big, reapply_sm);
             update_bottom_bar_clip(hwnd, &rgn_state);
         } else {
             if (!seen_once && (now - start_tick) > initial_wait_ms) {
                 break;
             }
             /* Allow up to 6s gap for Tinydroid's app-switch process handoff. */
-            if (seen_once && (now - last_seen_tick) > 6000) {
+            if (seen_once && (now - last_seen_tick) > 6000 && !is_pid_alive(owner_pid)) {
+                break;
+            }
+            /* Even if the owning process is hung without a window, exit after 15s grace. */
+            if (seen_once && (now - last_seen_tick) > 15000) {
                 break;
             }
         }

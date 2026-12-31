@@ -171,7 +171,11 @@ public sealed class APKHandler
                 IsSplitRequired: manifest.IsSplitRequired,
                 SplitName: manifest.SplitName,
                 RequiredSplitTypes: manifest.RequiredSplitTypes,
-                NativeLibrariesByAbi: sortedLibsByAbi);
+                NativeLibrariesByAbi: sortedLibsByAbi,
+                RequiredGlEsVersion: manifest.RequiredGlEsVersion,
+                RequiredFeatures: manifest.RequiredFeatures.ToArray(),
+                UsesLibraries: manifest.UsesLibraries.ToArray(),
+                MetaDataKeys: manifest.MetaDataKeys.ToArray());
         }
         catch (InvalidDataException ex)
         {

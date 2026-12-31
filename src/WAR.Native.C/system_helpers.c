@@ -6,6 +6,7 @@
 #include "system_helpers.h"
 
 #include <windows.h>
+#include <psapi.h>
 #include <sddl.h>
 #include <shlobj.h>
 #include <stdio.h>
@@ -455,4 +456,86 @@ WAR_C_API int32_t war_c_create_secure_temp_dir(
 
     if (sd) LocalFree(sd);
     return ERROR_CANNOT_MAKE;
+}
+
+WAR_C_API int32_t war_c_get_cpu_arch(wchar_t* out_arch, uint32_t out_capacity_chars) {
+    if (!out_arch || out_capacity_chars < 4) {
+        return ERROR_INVALID_PARAMETER;
+    }
+    SYSTEM_INFO si;
+    memset(&si, 0, sizeof(si));
+    GetNativeSystemInfo(&si);
+    switch (si.wProcessorArchitecture) {
+        case PROCESSOR_ARCHITECTURE_AMD64:
+            copy_wide_safe(out_arch, out_capacity_chars, L"x64");
+            break;
+        case PROCESSOR_ARCHITECTURE_ARM64:
+            copy_wide_safe(out_arch, out_capacity_chars, L"arm64");
+            break;
+        case PROCESSOR_ARCHITECTURE_INTEL:
+            copy_wide_safe(out_arch, out_capacity_chars, L"x86");
+            break;
+        case PROCESSOR_ARCHITECTURE_ARM:
+            copy_wide_safe(out_arch, out_capacity_chars, L"arm");
+            break;
+        default:
+            copy_wide_safe(out_arch, out_capacity_chars, L"unknown");
+            break;
+    }
+    return 0;
+}
+
+static uint64_t filetime_to_u64(FILETIME ft) {
+    ULARGE_INTEGER ui;
+    ui.LowPart = ft.dwLowDateTime;
+    ui.HighPart = ft.dwHighDateTime;
+    return (uint64_t)ui.QuadPart;
+}
+
+WAR_C_API int32_t war_c_sample_cpu_times(
+    uint64_t* out_idle,
+    uint64_t* out_kernel,
+    uint64_t* out_user) {
+    if (!out_idle || !out_kernel || !out_user) {
+        return ERROR_INVALID_PARAMETER;
+    }
+    FILETIME idle, kernel, user;
+    if (!GetSystemTimes(&idle, &kernel, &user)) {
+        return (int32_t)GetLastError();
+    }
+    *out_idle = filetime_to_u64(idle);
+    *out_kernel = filetime_to_u64(kernel);
+    *out_user = filetime_to_u64(user);
+    return 0;
+}
+
+WAR_C_API int32_t war_c_get_process_memory_bytes(
+    uint32_t pid,
+    uint64_t* out_working_set,
+    uint64_t* out_private_bytes) {
+    if (out_working_set) *out_working_set = 0;
+    if (out_private_bytes) *out_private_bytes = 0;
+    if (pid == 0 || (!out_working_set && !out_private_bytes)) {
+        return ERROR_INVALID_PARAMETER;
+    }
+    HANDLE hp = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, FALSE, (DWORD)pid);
+    if (!hp) {
+        /* Fallback without VM_READ for restricted processes. */
+        hp = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, (DWORD)pid);
+    }
+    if (!hp) {
+        return (int32_t)GetLastError();
+    }
+    PROCESS_MEMORY_COUNTERS_EX pmc;
+    memset(&pmc, 0, sizeof(pmc));
+    pmc.cb = sizeof(pmc);
+    int32_t rc = 0;
+    if (K32GetProcessMemoryInfo(hp, (PROCESS_MEMORY_COUNTERS*)&pmc, sizeof(pmc))) {
+        if (out_working_set) *out_working_set = (uint64_t)pmc.WorkingSetSize;
+        if (out_private_bytes) *out_private_bytes = (uint64_t)pmc.PrivateUsage;
+    } else {
+        rc = (int32_t)GetLastError();
+    }
+    CloseHandle(hp);
+    return rc;
 }

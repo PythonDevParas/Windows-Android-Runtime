@@ -1,69 +1,47 @@
-# Runtime Integration & Limitations
+# Runtime Integration & Limitations (WAR 1.1.0)
 
 WAR defines a runtime-agnostic interface (`runtime/adapters/IAndroidRuntime.cs`)
 and ships `TinydroidRuntimeAdapter` as its primary adapter.
 
-For the complete source-verified technical audit of `zhinea/tinydroid`
-(v0.11.5), see [TINYDROID_AUDIT.md](../runtime/documentation/TINYDROID_AUDIT.md).
+For the full source-verified audit of `zhinea/tinydroid` (v0.11.5), see
+[TINYDROID_AUDIT.md](../runtime/documentation/TINYDROID_AUDIT.md). For app
+compatibility checks and profiles, see [COMPATIBILITY.md](COMPATIBILITY.md).
 
-## Key Compatibility Facts
+## Key Facts
 
-- **Android Version:** Android 11 (API 30). Apps declaring `minSdkVersion > 30`
-  are rejected cleanly during validation.
-- **CPU Architecture:** Native libraries must include `arm64-v8a`. Pure
-  DEX/Java/Kotlin apps with no `lib/*.so` entries also work. Apps shipping only
-  `armeabi-v7a`, `x86`, or `x86_64` libraries are rejected with a clear error.
-- **Graphics:** Normal apps use Tinydroid's lightweight CPU renderer. Games can
-  offload OpenGL ES to the host GPU when OpenGL 4.3 / OpenGL ES 3 is supported.
-  Heavy 3D games may stutter on integrated GPUs or CPU rendering.
-- **Single Window Limitation:** Tinydroid exposes a single Android display
-  window and executes one foreground app at a time. Individual native Windows
-  windows per Android app are **not** supported by Tinydroid, so WAR does not
-  simulate them.
-- **One Instance per Computer:** Tinydroid enforces a computer-wide single
-  instance lock (`Global\Tinydroid`). WAR detects and reuses an already-running
-  instance instead of starting duplicates.
-- **Unsupported Features:** Google Play Services / Play Store, Play Integrity
-  (`libpairipcore.so`), camera, microphone, Bluetooth, NFC, sensors, root, and
-  JDWP debugging.
-- **Telemetry:** WAR passes `--no-stats` to Tinydroid by default (configurable via
-  `DisableTelemetry` in `%LOCALAPPDATA%\WAR\config.json`).
+- **Android Version:** Android 11 (API 30), `sdk_slim_arm64-userdebug` / `test-keys`.
+- **CPU Architecture:** `arm64-v8a` for native `.so` libraries (pure DEX/Java/Kotlin
+  apps without `lib/*.so` also work). Non-ARM64-only apps are rejected cleanly.
+- **Split APKs & Bundles:** `.xapk`, `.apks`, `.apkm`, and sibling split APKs
+  (`split_config.arm64_v8a.apk`) are extracted, filtered for `arm64-v8a`,
+  installed atomically via ADB sessions, and have OBB files copied into
+  `storage\emulated\0\Android\obb\<pkg>\`.
+- **Graphics:** OpenGL ES 3 GPU offload requires host OpenGL 4.3+ with
+  `WGL_ARB_create_context` (checked automatically by `GraphicsProbe`). Older GPUs
+  fall back to CPU software rendering (`--gl cpu`).
+- **Single Window Model:** Tinydroid exposes one Android display window at a time;
+  `war-window.exe` brands the title and icon safely using `SendMessageTimeoutW`
+  and cleans up on `--stop-runtime`.
+- **Unsupported Features (not faked):** Google Play Services / Play Store, Play
+  Integrity (`libpairipcore.so`), AOSP `PackageInstaller.apk`, camera, microphone,
+  Bluetooth, NFC, GPS/sensors, root, and JDWP debugging.
+- **Anti-Cheat:** WAR never disguises Tinydroid or spoofs hardware fingerprints.
+  Strict anti-cheat games may reject or suspend accounts on Tinydroid.
 
-## Split APKs & Bundles
+## Key Mapping & Hardware Controls
 
-- `TinydroidRuntimeAdapter.InstallSplitAPK` supports atomic multi-APK sessions
-  via ADB (`install-create`, `install-write`, `install-commit`,
-  `install-abandon`).
-- `.xapk` and `.apks` archive double-click extraction is **not** implemented in
-  WAR Core directly; pass extracted `.apk` files or drop archives directly into
-  the Tinydroid window.
-
-## Key Mapping & Hardware Access
-
-### Key Mapping (Native Tinydroid Engine)
-- **Live visual editor:** Press **`Ctrl+Shift+F9`** inside any running game to
-  open Tinydroid's built-in click-to-map overlay (tap, swipe, stick, key remap).
-- **WAR presets & CLI:** Writes validated files directly to
-  `<dataDir>\data\system\keys\<package>` (exact format from `core/src/keymap.rs`):
-  ```powershell
-  WAR.exe --keymap com.mojang.minecraftpe --preset minecraft
-  WAR.exe --keymap com.mojang.minecraftpe --show
-  WAR.exe --keymap com.mojang.minecraftpe --tap SPACE 0.89 0.78
-  WAR.exe --keymap com.mojang.minecraftpe --clear
-  ```
-- Available presets: `minecraft`, `wasd`, `shooter`.
-
-### Hardware Access Controls (`WAR.exe --hardware`)
-Configure real host hardware features supported by Tinydroid and save to
-`%LOCALAPPDATA%\WAR\config.json`:
 ```powershell
+# Key mapping (or press Ctrl+Shift+F9 in-game)
+WAR.exe --keymap com.mojang.minecraftpe --preset minecraft
+WAR.exe --keymap com.mojang.minecraftpe --show
+
+# Performance profile (ultra_lightweight | balanced | compatibility)
+WAR.exe --profile ultra_lightweight
+WAR.exe --perf
+
+# Fine-grained hardware flags
 WAR.exe --hardware --gl auto --game on --no-pack on --share "$env:USERPROFILE\Documents"
 ```
-- **Supported:** Host CPU (all cores in game mode), OpenGL ES GPU offload
-  (requires host OpenGL 4.3 / GLES 3; CPU fallback otherwise), audio output,
-  keyboard/mouse/key mapping, network, and shared PC folder (`/sdcard/Computer`).
-- **Unsupported by Tinydroid (not faked):** Camera, microphone, Bluetooth, GPS,
-  accelerometer/gyroscope, NFC, USB, and telephony.
 
 ## Configuration (`%LOCALAPPDATA%\WAR\config.json`)
 
@@ -74,7 +52,9 @@ WAR.exe --hardware --gl auto --game on --no-pack on --share "$env:USERPROFILE\Do
   "TinydroidDataPath": null,
   "AdbPort": 5555,
   "MemoryBudgetMb": 0,
+  "PerformanceProfile": "balanced",
   "GlMode": "auto",
+  "GameMode": "auto",
   "DisableTelemetry": true,
   "EnableNetwork": true,
   "AutoLaunchAfterInstall": true,

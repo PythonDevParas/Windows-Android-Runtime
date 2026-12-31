@@ -43,7 +43,11 @@ public static class AxmlParser
         public string? SplitName { get; set; }
         public string? RequiredSplitTypes { get; set; }
         public string? LaunchActivity { get; set; }
+        public int? RequiredGlEsVersion { get; set; }
         public List<string> Permissions { get; } = [];
+        public List<string> RequiredFeatures { get; } = [];
+        public List<string> UsesLibraries { get; } = [];
+        public List<string> MetaDataKeys { get; } = [];
     }
 
     public sealed class ArscLookup
@@ -256,9 +260,33 @@ public static class AxmlParser
                         }
                     }
                 }
+                else if (elemName == "uses-feature")
+                {
+                    var featName = attrs.FirstOrDefault(a => a.Name == "name")?.StringValue;
+                    var glEs = attrs.FirstOrDefault(a => a.Name == "glEsVersion");
+                    var reqAttr = attrs.FirstOrDefault(a => a.Name == "required");
+                    bool isRequired = reqAttr is null || !reqAttr.IntValue.HasValue || reqAttr.IntValue.Value != 0;
+
+                    if (glEs?.IntValue is long glVal && glVal > 0)
+                    {
+                        var glInt = unchecked((int)glVal);
+                        if (!result.RequiredGlEsVersion.HasValue || glInt > result.RequiredGlEsVersion.Value)
+                            result.RequiredGlEsVersion = glInt;
+                    }
+                    if (isRequired && !string.IsNullOrEmpty(featName) && !result.RequiredFeatures.Contains(featName))
+                        result.RequiredFeatures.Add(featName);
+                }
+                else if (elemName == "uses-library")
+                {
+                    var libName = attrs.FirstOrDefault(a => a.Name == "name")?.StringValue;
+                    if (!string.IsNullOrEmpty(libName) && !result.UsesLibraries.Contains(libName))
+                        result.UsesLibraries.Add(libName);
+                }
                 else if (elemName == "meta-data")
                 {
                     var metaName = attrs.FirstOrDefault(a => a.Name == "name")?.StringValue;
+                    if (!string.IsNullOrEmpty(metaName) && !result.MetaDataKeys.Contains(metaName))
+                        result.MetaDataKeys.Add(metaName);
                     if (metaName == "com.android.vending.splits.required")
                     {
                         var metaVal = attrs.FirstOrDefault(a => a.Name == "value");

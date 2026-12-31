@@ -134,17 +134,28 @@ public sealed class InstallManager
                     detection.ErrorMessage);
             }
 
-            // 3. Check host OS/hardware + APK compatibility.
+            // 3. Run WAR Compatibility Engine (host + graphics + Android API + ELF + Google Services + anti-cheat transparency).
             var host = _runtimeManager.QueryHostInfo();
-            var compat = runtime.CheckCompatibility(host, apk);
-            if (compat.Warnings.Count > 0)
+            var graphics = NativeBridge.ProbeGraphics();
+            var compatReport = CompatibilityEngine.EvaluatePackage(
+                runtime, host, apk, graphics, inspectElfDependencies: true, includeLogAudit: false);
+
+            _logger.Info("CompatibilityEngine",
+                $"Status for '{apk.PackageName}': {compatReport.Status} — {compatReport.Summary} " +
+                $"(GL={graphics.GlVersion}, GLES3_offload={graphics.SupportsGles3Offload}, Vulkan={graphics.VulkanAvailable}, " +
+                $"GMS_req={compatReport.GoogleServices.AppUsesGoogleServices}, AntiCheat={compatReport.AntiCheat.Detected}).");
+
+            if (compatReport.Warnings.Count > 0)
             {
-                warningBanner = compat.Warnings[0];
-                foreach (var w in compat.Warnings) _logger.Warn("InstallManager", w);
+                // Prefer anti-cheat or Play Integrity notice first so users always see critical warnings.
+                warningBanner = compatReport.AntiCheat.Detected
+                    ? compatReport.AntiCheat.WarningMessage
+                    : compatReport.Warnings[0];
+                foreach (var w in compatReport.Warnings) _logger.Warn("CompatibilityEngine", w);
             }
-            if (!compat.IsCompatible)
+            if (compatReport.Status == ApkCompatibilityStatus.Unsupported || compatReport.Blockers.Count > 0)
             {
-                var firstErr = compat.Errors[0];
+                var firstErr = compatReport.Blockers[0];
                 var tdLog = string.IsNullOrWhiteSpace(detection.DataDirectoryPath)
                     ? string.Empty
                     : $" | runtime_log={Path.Combine(detection.DataDirectoryPath, "tinydroid.log")}";
@@ -153,12 +164,22 @@ public sealed class InstallManager
                     fileName,
                     apk.RequiresAbiSplit && apk.SupportedAbis.Count == 0 ? "MISSING_NATIVE_SPLIT" : "INCOMPATIBLE",
                     firstErr,
-                    string.Join(" | ", compat.Errors) + tdLog,
+                    string.Join(" | ", compatReport.Blockers) + tdLog,
                     warningBanner,
-                    apk.ApplicationName);
+                    apk.ApplicationName,
+                    compatReport.Status);
             }
 
             cancellationToken.ThrowIfCancellationRequested();
+
+            // Apply WAR-ACL device preferences & real graphics fallback policy strictly in memory.
+            if (runtime is WAR.Runtime.Adapters.TinydroidRuntimeAdapter tdAdapter)
+            {
+                var devCfg = AndroidCompatLayer.LoadDeviceConfig(_logger);
+                var effCfg = AndroidCompatLayer.ApplyDeviceConfigForLaunch(
+                    _runtimeManager.Config, devCfg, graphics, host.TotalRamBytes, apk.PackageName);
+                tdAdapter.SetEphemeralLaunchConfig(effCfg);
+            }
 
             // 4. Start runtime if stopped (reuses existing instance otherwise).
             await reportStatus(new IpcStatusMessage
@@ -172,6 +193,7 @@ public sealed class InstallManager
                     ? "Using running Android runtime..."
                     : "Starting Android runtime...",
                 Warning = warningBanner,
+                CompatStatus = compatReport.Status,
                 CanCancel = true
             });
 
@@ -382,6 +404,7 @@ public sealed class InstallManager
                 Progress = 100,
                 Message = autoLaunch ? $"{apk.ApplicationName} is running." : $"{apk.ApplicationName} installed.",
                 Warning = warningBanner,
+                CompatStatus = compatReport.Status,
                 CanCancel = false
             });
 
@@ -425,7 +448,8 @@ public sealed class InstallManager
         string userMessage,
         string? diagnosticDetail = null,
         string? warning = null,
-        string? appName = null)
+        string? appName = null,
+        string? compatStatus = null)
     {
         _logger.Error("InstallManager", $"[{errorCode}] {userMessage}" +
             (string.IsNullOrEmpty(diagnosticDetail) ? "" : $" | {diagnosticDetail}"));
@@ -440,6 +464,7 @@ public sealed class InstallManager
             Message = userMessage,
             ErrorCode = errorCode,
             Warning = warning,
+            CompatStatus = compatStatus,
             CanCancel = false
         });
 

@@ -14,4 +14,11 @@
     <ProjectReference Include="..\src\WAR.Core\WAR.Core.csproj" />
   </ItemGroup>
 
+  <Target Name="CopyFreshNativeDlls" AfterTargets="Build">
+    <Copy SourceFiles="..\dist\WAR\WAR.Native.dll;..\dist\WAR\WAR.Native.C.dll"
+          DestinationFolder="$(OutDir)"
+          SkipUnchangedFiles="true"
+          Condition="Exists('..\dist\WAR\WAR.Native.dll') And Exists('..\dist\WAR\WAR.Native.C.dll')" />
+  </Target>
+
 </Project>

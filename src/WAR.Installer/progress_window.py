@@ -78,7 +78,7 @@ def _create_war_icon(size: int = 32) -> QIcon:
 
 
 class WarInstallerWindow(QWidget):
-    """Minimal 'WAR Installer' progress dialog."""
+    """Minimal 'WAR installer' progress dialog."""
 
     def __init__(
         self,
@@ -92,7 +92,7 @@ class WarInstallerWindow(QWidget):
         self._finished = False
         self._cancel_requested = False
 
-        self.setWindowTitle("WAR Installer")
+        self.setWindowTitle("WAR installer")
         self.setWindowIcon(_create_war_icon(32))
         self.setFixedWidth(400)
         self.setMinimumHeight(188)
@@ -172,8 +172,17 @@ class WarInstallerWindow(QWidget):
         self._status_label.setText(detail)
 
         warning = msg.get("warning")
+        compat_status = msg.get("compat_status")
         if warning:
-            self._warning_label.setText(f"Note: {warning}")
+            prefix = f"[{compat_status}] " if compat_status else "Note: "
+            self._warning_label.setStyleSheet("color: #8A5A00;")
+            self._warning_label.setText(f"{prefix}{warning}")
+            self._warning_label.setVisible(True)
+        elif compat_status:
+            self._warning_label.setText(f"Compatibility: {compat_status}")
+            self._warning_label.setStyleSheet(
+                "color: #146C2E;" if compat_status == "Compatible" else "color: #8A5A00;"
+            )
             self._warning_label.setVisible(True)
 
         progress = msg.get("progress")
@@ -181,6 +190,11 @@ class WarInstallerWindow(QWidget):
             self._progress_bar.setRange(0, 100)
             self._progress_bar.setValue(100)
             self._progress_bar.setFormat("100%")
+        elif status in ("failed", "cancelled"):
+            # Stop the marquee animation cleanly on terminal failure/cancel states.
+            self._progress_bar.setRange(0, 100)
+            self._progress_bar.setValue(0)
+            self._progress_bar.setFormat("")
         elif progress is None:
             # Indeterminate mode when runtime does not expose real progress.
             self._progress_bar.setRange(0, 0)

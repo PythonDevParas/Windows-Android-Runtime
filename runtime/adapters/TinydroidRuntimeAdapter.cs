@@ -24,6 +24,7 @@ public sealed class TinydroidRuntimeAdapter : IAndroidRuntime
 
     private readonly WarConfig _config;
     private readonly Logger _logger;
+    private WarConfig? _ephemeralLaunchConfig;
     private bool _supportsAbbExec;
     private bool _adbConnected;
     private uint? _lastPid;
@@ -723,10 +724,19 @@ public sealed class TinydroidRuntimeAdapter : IAndroidRuntime
             return null;
 
         host ??= TryQueryHostInfo();
+        var profile = (_config.PerformanceProfile ?? "balanced").Trim().ToLowerInvariant();
+        bool isUltra = profile is "ultra_lightweight" or "ultra" or "light" or "lightweight";
+
         if (host is null || host.TotalRamMb < 2048)
             return 50;
 
-        // Allocate 25% of host RAM (clamped 512 MB .. 4096 MB) on 2 GB+ systems.
+        if (isUltra)
+        {
+            // Keep memory footprint tight (15% of RAM, clamped 256..512 MB) for low-spec / HDD PCs.
+            return Math.Clamp((int)(host.TotalRamMb * 0.15), 256, 512);
+        }
+
+        // Balanced default: allocate 25% of host RAM (clamped 512 MB .. 4096 MB) on 2 GB+ systems.
         return Math.Clamp((int)(host.TotalRamMb / 4.0), 512, 4096);
     }
 
@@ -743,54 +753,62 @@ public sealed class TinydroidRuntimeAdapter : IAndroidRuntime
         }
     }
 
+    /// <summary>
+    /// Applies a per-launch effective config (from WAR-ACL device preferences / graphics
+    /// policy / per-app overrides) strictly in memory without overwriting config.json.
+    /// </summary>
+    public void SetEphemeralLaunchConfig(WarConfig? effectiveConfig) =>
+        _ephemeralLaunchConfig = effectiveConfig;
+
     private List<string> BuildLaunchArguments(RuntimeDetectionResult det)
     {
+        var cfg = _ephemeralLaunchConfig ?? _config;
         // Only pass flags verified in zhinea/tinydroid host/src/main.rs.
         var args = new List<string>
         {
             "--adb",
-            _config.AdbPort.ToString()
+            cfg.AdbPort.ToString()
         };
 
-        if (_config.DisableTelemetry) args.Add("--no-stats");
-        if (!_config.EnableNetwork) args.Add("--offline");
+        if (cfg.DisableTelemetry) args.Add("--no-stats");
+        if (!cfg.EnableNetwork) args.Add("--offline");
         var effectiveBudget = ResolveEffectiveMemoryBudgetMb();
         if (effectiveBudget.HasValue)
         {
             args.Add("--budget");
             args.Add(effectiveBudget.Value.ToString());
         }
-        if (_config.GlMode is "gpu" or "cpu" or "auto")
+        if (cfg.GlMode is "gpu" or "cpu" or "auto")
         {
             args.Add("--gl");
-            args.Add(_config.GlMode);
+            args.Add(cfg.GlMode);
         }
-        if (_config.GameMode == "on") args.Add("--game");
-        else if (_config.GameMode == "off") args.Add("--no-game");
-        if (_config.DisablePack) args.Add("--no-pack");
-        if (_config.Rgb565) args.Add("--565");
-        if (_config.SafeWrites) args.Add("--safe-writes");
-        if (_config.TargetFps is > 0 and <= 240)
+        if (cfg.GameMode == "on") args.Add("--game");
+        else if (cfg.GameMode == "off") args.Add("--no-game");
+        if (cfg.DisablePack) args.Add("--no-pack");
+        if (cfg.Rgb565) args.Add("--565");
+        if (cfg.SafeWrites) args.Add("--safe-writes");
+        if (cfg.TargetFps is > 0 and <= 240)
         {
             args.Add("--fps");
-            args.Add(_config.TargetFps.Value.ToString());
+            args.Add(cfg.TargetFps.Value.ToString());
         }
-        if (!string.IsNullOrWhiteSpace(_config.DisplaySize) &&
-            Regex.IsMatch(_config.DisplaySize, @"^\d{3,4}x\d{3,4}$"))
+        if (!string.IsNullOrWhiteSpace(cfg.DisplaySize) &&
+            Regex.IsMatch(cfg.DisplaySize, @"^\d{3,4}x\d{3,4}$"))
         {
             args.Add("--size");
-            args.Add(_config.DisplaySize);
+            args.Add(cfg.DisplaySize);
         }
-        if (_config.DisplayDpi is >= 120 and <= 640)
+        if (cfg.DisplayDpi is >= 120 and <= 640)
         {
             args.Add("--dpi");
-            args.Add(_config.DisplayDpi.Value.ToString());
+            args.Add(cfg.DisplayDpi.Value.ToString());
         }
-        if (!string.IsNullOrWhiteSpace(_config.SharedFolderPath) &&
-            Directory.Exists(_config.SharedFolderPath))
+        if (!string.IsNullOrWhiteSpace(cfg.SharedFolderPath) &&
+            Directory.Exists(cfg.SharedFolderPath))
         {
             args.Add("--share");
-            args.Add(Path.GetFullPath(_config.SharedFolderPath));
+            args.Add(Path.GetFullPath(cfg.SharedFolderPath));
         }
         if (!string.IsNullOrWhiteSpace(det.SystemImagePath))
         {

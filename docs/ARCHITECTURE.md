@@ -1,55 +1,75 @@
-# WAR Architecture
+# WAR 1.1 Architecture
 
-WAR uses a lean, hybrid four-component architecture with **no permanent
-background daemon**, **no dashboard**, and **no Electron requirement**.
+WAR uses a lean, hybrid modular architecture with **no permanent background
+daemon**, **no dashboard**, and **no Electron requirement**.
 
 ```
-Windows Explorer (double-click app.apk)
+Windows Explorer (double-click .apk / .xapk / .apks / .apkm)
         │
         ▼
-WAR.exe (C# / .NET 8 — WAR.Core)
+WAR.exe (C# / .NET 8 — WAR.Core v1.1.0)
+  ├── AndroidCompatLayer     ──► WAR-ACL (System Info, API, Hardware, GL Policy,
+  │                              Device Config, Anti-Cheat Safety Boundary)
+  ├── CompatibilityEngine    ──► API/build.prop, ARM64 ELF64 DT_NEEDED,
+  │                              syscall log audit, GMS/Play Integrity,
+  │                              transparent anti-cheat warnings
+  ├── PerformanceEngine      ──► Ultra Lightweight / Balanced / Compatibility
+  │                              profiles, CPU/RAM snapshot, temp cleanup
+  ├── DiagnosticsEngine      ──► Secret-redacted JSON + TXT reports in logs\
+  ├── AuroraManager          ──► Official Aurora Store download + v2/v3 pin check
+  ├── AppRegistry            ──► SQLite (winsqlite3) + scoped store sync watcher
   ├── P/Invoke ──► WAR.Native.C.dll (C11)
-  │                 • RAM / CPU / OS / disk queries
+  │                 • RAM / CPU / arch / OS / disk / process-memory queries
   │                 • Container / Wine / VM pre-check
-  │                 • Path validation & mutex probes
+  │                 • Path validation, mutex probes, owner-ACL temp dirs
   ├── P/Invoke ──► WAR.Native.dll (C++20)
-  │                 • ZIP/APK preflight + BCrypt SHA-256
-  │                 • Safe CreateProcessW & process lifecycle
-  │                 • Loopback WinSock2 ADB client (abb_exec / streaming upload)
+  │                 • ZIP/APK preflight + BCrypt SHA-256 (buffered + cancellable)
+  │                 • GraphicsProbe (OpenGL / WGL_ARB_create_context / Vulkan)
+  │                 • APK v2/v3 signature verifier, WinHTTP Aurora backend
+  │                 • winsqlite3 registry wrapper
+  │                 • Safe CreateProcessW & loopback WinSock2 ADB client
   ├── Adapter  ──► TinydroidRuntimeAdapter : IAndroidRuntime
-  │                 • Detects & launches external Tinydroid binary
+  │                 • Uses embedded .\Android.engine\ or external Tinydroid
   │                 • Enforces ARM64 / API 30 / single-instance rules
-  └── Named Pipe (user-SID ACL, JSON) ◄──► WAR Installer (Python + PySide6)
+  ├── Helpers  ──► war-window.exe (C11 title/icon brander, --hide/--stop/--close)
+  │                 store.exe (C11 launcher for WAR.exe --aurora)
+  │                 WAR-Uninstaller.exe (standalone WinForms uninstaller)
+  └── Named Pipe (user-SID ACL, JSON) ◄──► WAR installer (Python + PySide6)
                                              • Progress bar (real % or indeterminate)
-                                             • Cancel button
+                                             • Compact compatibility status / warning
+                                             • Stopped bar on failure/cancel
                                              • Closes immediately after completion
 ```
 
 ## Process Lifecycle
 
 1. **Idle:** `0` WAR processes running, `0` MB RAM consumed by WAR.
-2. **APK Double-Click:** Explorer invokes `"WAR.exe" "C:\full\path\app.apk"`.
-3. **Queue Lock:** An async-safe OS file lock (`%LOCALAPPDATA%\WAR\install.lock`,
-   opened with `FileShare.None`) ensures rapid double-clicks enqueue onto the
-   active coordinator instead of spawning duplicate runtimes.
-4. **Progress Window:** `WAR.exe` creates a user-SID-scoped named pipe
-   `\\.\pipe\WAR.IPC.<pid>.<guid>` and launches `WAR.Installer/main.py` via
-   `pythonw.exe` (or bundled `WARInstaller.exe` if packaged).
-5. **Validation:** `WAR.Native.dll` validates ZIP headers/EOCD, rejects path
-   traversal and zip bombs, and computes SHA-256. `AxmlParser` extracts package
-   name, label, version, SDK levels, ABIs, permissions, and launch activity.
-6. **Runtime Reuse or Start:** `TinydroidRuntimeAdapter` checks running process
-   paths and `Global\Tinydroid` mutex before launching Tinydroid with verified
-   flags (`--adb 5555 --no-stats --budget 50 --gl auto`).
-7. **Install & Launch:** `AdbClient.cpp` connects to `127.0.0.1:5555`, streams
-   the APK via `abb_exec:package\0install\0-r\0-S\0<size>` in 32 KiB chunks with
-   truthful byte-level progress (`progress: 0..99`), switches to `progress: null`
-   during package-manager commit, resolves launch activity, and runs
-   `abb_exec:activity\0start\0-n\0<pkg>/<activity>`.
-8. **Cleanup:** On success, `WAR Installer` closes automatically after ~1.2 s
-   and `WAR.exe` exits cleanly. On failure, `WAR Installer` stays open with the
-   user-friendly error until dismissed. The Tinydroid window remains open with
-   the running Android app.
+2. **APK/Bundle Double-Click:** Explorer invokes `"WAR.exe" "C:\path\app.apk"`.
+3. **Queue Lock:** `%LOCALAPPDATA%\WAR\install.lock` coordinates rapid clicks.
+4. **Progress Window:** `WAR.exe` creates `\\.\pipe\WAR.IPC.<pid>.<guid>` and
+   launches `WARInstaller.exe` (or `WAR.Installer/main.py` via `pythonw.exe`).
+5. **Preflight & Compatibility:** `APKBridge` validates ZIP integrity & SHA-256
+   with live progress and instant cancel; `SplitBundleHandler` handles `.xapk`,
+   `.apks`, `.apkm`, and sibling split APKs; `AxmlParser` extracts manifest,
+   `<uses-feature>`, `<uses-library>`, and `<meta-data>` keys;
+   `CompatibilityEngine` runs host, GPU (`GraphicsProbe`), API, ELF64, GMS, and
+   transparent anti-cheat checks.
+6. **Runtime Reuse or Start:** `TinydroidRuntimeAdapter` applies the active
+   Performance Engine profile budget/flags and launches (or reuses) Tinydroid.
+7. **Install, Register & Launch:** `AdbClient.cpp` streams single APKs or atomic
+   split-APK sessions over `127.0.0.1:5555` with real byte progress;
+   `AppIntegrationManager` extracts `.ico` icons and creates Desktop + Start
+   Menu shortcuts; `AppRegistry` updates `apps\registry.db`; `war-window.exe`
+   applies the app title/icon with timeout-safe Win32 messages.
+8. **Store Session Sync:** When opened via `store.exe` or `WAR.exe --aurora`,
+   a scoped `FileSystemWatcher` watches `data\system\apps` for both single-APK
+   (`data-app-<pkg>.apk.txt`) and split-APK (`data-app-<pkg>.txt`) installs,
+   creates Desktop + Start Menu shortcuts with converted `.ico` icons, and exits
+   as soon as Tinydroid closes.
+9. **Cleanup:** `WAR installer` closes automatically on success or stops its
+   progress bar and stays open on failure/cancel. `WAR.exe --stop-runtime` stops
+   `war-window.exe`, requests graceful Tinydroid shutdown, and removes stale
+   temp folders.
 
 ## IPC Protocol
 
@@ -59,21 +79,13 @@ Core → Installer:
 ```json
 {
   "operation": "install",
-  "file": "game.apk",
+  "file": "app.apk",
   "status": "installing",
   "progress": 60,
   "message": "Installing package...",
+  "compat_status": "Partially compatible",
+  "warning": "Optional compatibility notice",
   "can_cancel": true
 }
 ```
-When percentage progress is unavailable (validation, runtime startup, package
-commit, launching), `"progress"` is explicitly `null` and the UI switches to an
-indeterminate progress bar.
-
-Installer → Core:
-```json
-{
-  "operation": "install",
-  "action": "cancel"
-}
-```
+When percentage progress is unavailable, `"progress"` is `null`.

@@ -1,7 +1,10 @@
 using WAR.Tests.ApkValidation;
+using WAR.Tests.Compatibility;
 using WAR.Tests.Installation;
 using WAR.Tests.Ipc;
 using WAR.Tests.Runtime;
+using WAR.Tests.Updater;
+using WAR.Tests.Wnr;
 
 namespace WAR.Tests;
 
@@ -17,6 +20,10 @@ internal static class TestRunner
         {
             ("APK Validation & AXML", () => { ApkValidationTests.RunAll(); return Task.CompletedTask; }),
             ("Native Helpers & Runtime Adapter (ADB Wire)", RuntimeAdapterTests.RunAllAsync),
+            ("WAR 1.1 Compatibility, Performance & Diagnostics", CompatibilityEngineTests.RunAllAsync),
+            ("WAR-ACL (Android OS Compatibility Layer)", AclTests.RunAllAsync),
+            ("WAR Native Runtime (WNR Experimental)", WnrTests.RunAllAsync),
+            ("WAR Updater (index.html & update.bat)", UpdateManagerTests.RunAllAsync),
             ("Installation Workflow & Cancellation", InstallManagerTests.RunAllAsync),
             ("Named Pipe IPC (C# <-> Python)", IpcTests.RunAllAsync),
         };

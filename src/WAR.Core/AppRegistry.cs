@@ -46,6 +46,7 @@ public sealed record RegistrySyncReport(
 /// </summary>
 public static class AppRegistry
 {
+    public const string AuroraStorePackageId = "com.aurora.store";
     public static string GetDatabasePath() =>
         Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -181,7 +182,9 @@ public static class AppRegistry
             }
         }
 
-        // 2. Also read TinyDroid's on-disk app registry (data\system\apps\data-app-*.apk.txt)
+        // 2. Also read TinyDroid's on-disk app registry for both single APKs
+        //    (data\system\apps\data-app-<pkg>.apk.txt) and split-APK bundles
+        //    (data\system\apps\data-app-<pkg>.txt, e.g. apps installed by Aurora Store)
         //    so sync works offline without starting the Android runtime.
         var det = runtime.DetectRuntime();
         if (!string.IsNullOrWhiteSpace(det.DataDirectoryPath))
@@ -189,25 +192,34 @@ public static class AppRegistry
             var sysAppsDir = Path.Combine(det.DataDirectoryPath, "data", "system", "apps");
             if (Directory.Exists(sysAppsDir))
             {
-                foreach (var txtFile in Directory.GetFiles(sysAppsDir, "data-app-*.apk.txt", SearchOption.TopDirectoryOnly))
+                foreach (var txtFile in Directory.GetFiles(sysAppsDir, "data-app-*.txt", SearchOption.TopDirectoryOnly))
                 {
                     try
                     {
-                        var lines = File.ReadAllLines(txtFile);
-                        if (lines.Length < 3) continue;
-                        var pkg = lines[1].Trim();
-                        if (string.IsNullOrWhiteSpace(pkg) ||
-                            string.Equals(pkg, "id.tinydroid.home", StringComparison.OrdinalIgnoreCase))
+                        var parsed = TryParseTinydroidMetadataFile(txtFile);
+                        if (parsed is null) continue;
+                        var (pkg, name, act, ver) = parsed.Value;
+                        if (string.Equals(pkg, "id.tinydroid.home", StringComparison.OrdinalIgnoreCase))
                             continue;
 
-                        var name = string.IsNullOrWhiteSpace(lines[2]) ? pkg : lines[2].Trim();
-                        var act = lines.Length >= 4 && !string.IsNullOrWhiteSpace(lines[3]) ? lines[3].Trim() : null;
-                        var ver = lines.Length >= 5 && !string.IsNullOrWhiteSpace(lines[4]) ? lines[4].Trim() : string.Empty;
-                        var pngPath = Path.Combine(sysAppsDir, $"data-app-{pkg}.apk.png");
+                        var pngPath = ResolveTinydroidIconPng(sysAppsDir, pkg);
                         var warRec = AppIntegrationManager.LoadAppRecord(pkg);
-                        var icon = warRec?.IconPath is not null && File.Exists(warRec.IconPath)
-                            ? warRec.IconPath
-                            : (File.Exists(pngPath) ? pngPath : null);
+                        string? icon = null;
+                        if (!string.IsNullOrWhiteSpace(warRec?.IconPath) &&
+                            File.Exists(warRec.IconPath) &&
+                            warRec.IconPath.EndsWith(".ico", StringComparison.OrdinalIgnoreCase))
+                        {
+                            icon = warRec.IconPath;
+                        }
+                        else if (!string.IsNullOrWhiteSpace(pngPath))
+                        {
+                            var targetIco = Path.Combine(AppIntegrationManager.GetAppDirectory(pkg), "icon.ico");
+                            icon = AppIntegrationManager.ConvertPngToIcoFile(pngPath, targetIco) ?? pngPath;
+                        }
+                        else if (!string.IsNullOrWhiteSpace(warRec?.IconPath) && File.Exists(warRec.IconPath))
+                        {
+                            icon = warRec.IconPath;
+                        }
                         discovered[pkg] = (name, ver, act ?? warRec?.LaunchActivity, icon);
                     }
                     catch (Exception ex)
@@ -253,19 +265,31 @@ public static class AppRegistry
                 else updated++;
             }
 
-            // Ensure Start Menu shortcut exists for every synced app.
-            var saved = AppIntegrationManager.LoadAppRecord(pkg) ?? new SavedAppRecord(
-                pkg,
-                info.Name,
-                info.Activity,
-                info.IconPath,
-                null,
-                null);
+            // Ensure both Desktop and Start Menu shortcuts exist for every synced app,
+            // preserving Aurora Store's '--aurora' launch flag.
+            var existingRec = AppIntegrationManager.LoadAppRecord(pkg);
+            var saved = existingRec is null
+                ? new SavedAppRecord(pkg, info.Name, info.Activity, info.IconPath, null, null)
+                : existingRec with
+                {
+                    ApplicationName = info.Name,
+                    LaunchActivity = info.Activity ?? existingRec.LaunchActivity,
+                    IconPath = info.IconPath ?? existingRec.IconPath
+                };
+            var launchArgs = string.Equals(pkg, AuroraStorePackageId, StringComparison.OrdinalIgnoreCase)
+                ? "--aurora"
+                : null;
+            var hadDesktop = !string.IsNullOrWhiteSpace(saved.ShortcutPath) &&
+                             File.Exists(saved.ShortcutPath);
             var hadStartMenu = !string.IsNullOrWhiteSpace(saved.StartMenuShortcutPath) &&
                                File.Exists(saved.StartMenuShortcutPath);
-            var after = integration.EnsureStartMenuShortcut(saved, warExePath);
-            if (!hadStartMenu && !string.IsNullOrWhiteSpace(after.StartMenuShortcutPath) &&
-                File.Exists(after.StartMenuShortcutPath))
+            var after = integration.EnsureAppShortcuts(
+                saved,
+                warExePath,
+                createDesktopShortcut: true,
+                launchArgsOverride: launchArgs);
+            if ((!hadDesktop && !string.IsNullOrWhiteSpace(after.ShortcutPath) && File.Exists(after.ShortcutPath)) ||
+                (!hadStartMenu && !string.IsNullOrWhiteSpace(after.StartMenuShortcutPath) && File.Exists(after.StartMenuShortcutPath)))
             {
                 restored++;
             }
@@ -288,5 +312,137 @@ public static class AppRegistry
         logger.Info("AppRegistry",
             $"Sync complete: added={added}, updated={updated}, removed={removed}, restored_shortcuts={restored}.");
         return new RegistrySyncReport(added, updated, removed, restored, notes);
+    }
+
+    public static (string PackageName, string ApplicationName, string? LaunchActivity, string VersionName)? TryParseTinydroidMetadataFile(string txtFile)
+    {
+        var lines = File.ReadAllLines(txtFile);
+        if (lines.Length < 3) return null;
+        var pkg = lines[1].Trim();
+        if (string.IsNullOrWhiteSpace(pkg)) return null;
+
+        var name = string.IsNullOrWhiteSpace(lines[2]) ? pkg : lines[2].Trim();
+        var act = lines.Length >= 4 && !string.IsNullOrWhiteSpace(lines[3]) ? lines[3].Trim() : null;
+        var ver = lines.Length >= 5 && !string.IsNullOrWhiteSpace(lines[4]) ? lines[4].Trim() : string.Empty;
+        return (pkg, name, act, ver);
+    }
+
+    public static string? ResolveTinydroidIconPng(string sysAppsDir, string packageName)
+    {
+        var splitPng = Path.Combine(sysAppsDir, $"data-app-{packageName}.png");
+        if (File.Exists(splitPng)) return splitPng;
+        var singlePng = Path.Combine(sysAppsDir, $"data-app-{packageName}.apk.png");
+        if (File.Exists(singlePng)) return singlePng;
+        return null;
+    }
+
+    /// <summary>
+    /// Scoped, zero-idle-footprint watcher used only during an active Aurora Store
+    /// session. Automatically detects apps installed inside TinyDroid (both single
+    /// APK and split-APK formats), registers them in SQLite, extracts ICO icons,
+    /// and creates Desktop + Start Menu shortcuts. Exits immediately once TinyDroid
+    /// closes (no permanent background service).
+    /// </summary>
+    public static async Task WatchAndSyncWhileRuntimeRunsAsync(
+        IAndroidRuntime runtime,
+        AppIntegrationManager integration,
+        string warExePath,
+        Logger logger,
+        CancellationToken cancellationToken = default)
+    {
+        using var watcherMutex = new Mutex(initiallyOwned: true, @"Local\WAR.StoreSyncWatcher", out bool acquired);
+        if (!acquired)
+        {
+            logger.Info("AppRegistry", "Store sync watcher is already active for this runtime session.");
+            return;
+        }
+
+        try
+        {
+            // Immediate sync catches apps installed before this session started.
+            await SyncWithRuntimeAsync(runtime, integration, warExePath, logger, cancellationToken);
+
+            var det = runtime.DetectRuntime();
+            if (string.IsNullOrWhiteSpace(det.DataDirectoryPath))
+                return;
+
+            var sysAppsDir = Path.Combine(det.DataDirectoryPath, "data", "system", "apps");
+            FileSystemWatcher? txtWatcher = null;
+            FileSystemWatcher? pngWatcher = null;
+            long lastChangeTicks = 0;
+            int dirty = 0;
+
+            void MarkDirty(object sender, FileSystemEventArgs e)
+            {
+                Interlocked.Exchange(ref lastChangeTicks, Environment.TickCount64);
+                Interlocked.Exchange(ref dirty, 1);
+            }
+
+            void EnsureWatchers()
+            {
+                if (txtWatcher is not null || !Directory.Exists(sysAppsDir)) return;
+                try
+                {
+                    txtWatcher = new FileSystemWatcher(sysAppsDir, "data-app-*.txt")
+                    {
+                        NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size,
+                        IncludeSubdirectories = false,
+                        EnableRaisingEvents = true
+                    };
+                    txtWatcher.Created += MarkDirty;
+                    txtWatcher.Changed += MarkDirty;
+                    txtWatcher.Renamed += MarkDirty;
+
+                    pngWatcher = new FileSystemWatcher(sysAppsDir, "data-app-*.png")
+                    {
+                        NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size,
+                        IncludeSubdirectories = false,
+                        EnableRaisingEvents = true
+                    };
+                    pngWatcher.Created += MarkDirty;
+                    pngWatcher.Changed += MarkDirty;
+                    pngWatcher.Renamed += MarkDirty;
+                }
+                catch (Exception ex)
+                {
+                    logger.Warn("AppRegistry", $"Could not attach app metadata watcher: {ex.Message}");
+                }
+            }
+
+            try
+            {
+                EnsureWatchers();
+                while (!cancellationToken.IsCancellationRequested && runtime.IsRuntimeRunning())
+                {
+                    EnsureWatchers();
+                    await Task.Delay(1500, cancellationToken);
+
+                    if (Volatile.Read(ref dirty) == 1 &&
+                        Environment.TickCount64 - Interlocked.Read(ref lastChangeTicks) >= 1200)
+                    {
+                        Interlocked.Exchange(ref dirty, 0);
+                        await SyncWithRuntimeAsync(runtime, integration, warExePath, logger, cancellationToken);
+                    }
+                }
+
+                if (!cancellationToken.IsCancellationRequested)
+                {
+                    // Final pass after TinyDroid exits so late writes are never missed.
+                    await SyncWithRuntimeAsync(runtime, integration, warExePath, logger, cancellationToken);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            finally
+            {
+                txtWatcher?.Dispose();
+                pngWatcher?.Dispose();
+            }
+        }
+        finally
+        {
+            try { watcherMutex.ReleaseMutex(); } catch { }
+        }
     }
 }

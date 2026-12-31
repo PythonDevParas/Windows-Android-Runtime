@@ -17,8 +17,9 @@ Thank you for helping improve WAR!
    argument-safe process creation (never shell interpolation) and local-only
    user-SID-restricted IPC.
 5. **Respect licenses:** Never commit third-party binaries or proprietary Google
-   components. Tinydroid uses PolyForm Noncommercial License 1.0.0 and must not
-   be bundled into the repository or installer.
+   components into git. Tinydroid uses PolyForm Noncommercial License 1.0.0 — keep
+   all required `LICENSE.txt` / `NOTICE.txt` files intact if packaging noncommercial
+   release installers, and never redistribute it commercially without a license.
 
 ## Building & Testing
 
@@ -26,12 +27,13 @@ Thank you for helping improve WAR!
 # Compile all layers
 powershell -ExecutionPolicy Bypass -File .\scripts\build.ps1
 
-# Run unit and integration tests
+# Run unit and integration tests (console test runner)
 $dotnet = if (Test-Path "$env:USERPROFILE\.dotnet\dotnet.exe") { "$env:USERPROFILE\.dotnet\dotnet.exe" } else { "dotnet" }
-& $dotnet test .\tests\WAR.Tests.csproj
+& $dotnet build .\tests\WAR.Tests.csproj -c Release
+& $dotnet .\tests\bin\Release\net8.0-windows\win-x64\WAR.Tests.dll
 
 # Run Python installer IPC & validation tests
-python -m pytest .\tests\test_ipc\test_ipc_client.py
+python .\tests\test_ipc\test_ipc_client.py
 ```
 
 ## Submitting Changes

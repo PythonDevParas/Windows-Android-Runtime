@@ -43,11 +43,65 @@ public sealed record ApkMetadata(
     bool IsSplitRequired = false,
     string? SplitName = null,
     string? RequiredSplitTypes = null,
-    IReadOnlyDictionary<string, IReadOnlyList<string>>? NativeLibrariesByAbi = null)
+    IReadOnlyDictionary<string, IReadOnlyList<string>>? NativeLibrariesByAbi = null,
+    int? RequiredGlEsVersion = null,
+    IReadOnlyList<string>? RequiredFeatures = null,
+    IReadOnlyList<string>? UsesLibraries = null,
+    IReadOnlyList<string>? MetaDataKeys = null)
 {
     public bool RequiresAbiSplit =>
         !string.IsNullOrWhiteSpace(RequiredSplitTypes) &&
         RequiredSplitTypes.Contains("abi", StringComparison.OrdinalIgnoreCase);
+
+    public string? FormatGlEsVersion()
+    {
+        if (!RequiredGlEsVersion.HasValue || RequiredGlEsVersion.Value <= 0) return null;
+        int major = (RequiredGlEsVersion.Value >> 16) & 0xFFFF;
+        int minor = RequiredGlEsVersion.Value & 0xFFFF;
+        return $"{major}.{minor}";
+    }
+}
+
+public sealed record GraphicsCapabilities(
+    bool GlAvailable,
+    int GlMajor,
+    int GlMinor,
+    bool HasWglCreateContext,
+    bool HasWglCreateContextProfile,
+    bool SupportsGles3Offload,
+    bool IsSoftwareGl,
+    bool VulkanAvailable,
+    int VulkanMajor,
+    int VulkanMinor,
+    int VulkanDeviceCount,
+    string GlVendor,
+    string GlRenderer,
+    string GlVersion,
+    string Recommendation);
+
+public sealed record PerformanceSnapshot(
+    string ActiveProfile,
+    string RecommendedProfile,
+    string CpuArchitecture,
+    uint LogicalCpuCount,
+    double SystemCpuPercent,
+    double TotalRamMb,
+    double AvailableRamMb,
+    uint MemoryLoadPercent,
+    double FreeDiskMb,
+    bool RuntimeRunning,
+    uint? RuntimePid,
+    double RuntimeWorkingSetMb,
+    double RuntimePrivateMb,
+    int? EffectiveMemoryBudgetMb,
+    DateTime CapturedAtUtc);
+
+public static class ApkCompatibilityStatus
+{
+    public const string Compatible = "Compatible";
+    public const string PartiallyCompatible = "Partially compatible";
+    public const string Unsupported = "Unsupported";
+    public const string Unknown = "Compatibility unknown";
 }
 
 public sealed record RuntimeDetectionResult(
@@ -152,6 +206,10 @@ public sealed class IpcStatusMessage
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Warning { get; set; }
 
+    [JsonPropertyName("compat_status")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? CompatStatus { get; set; }
+
     [JsonPropertyName("app_name")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? AppName { get; set; }
@@ -195,4 +253,8 @@ public sealed class WarConfig
     public bool InstallTimeoutCheckEnabled { get; set; } = true;
     public int InstallTimeoutSeconds { get; set; } = 180;
     public int RuntimeStartTimeoutSeconds { get; set; } = 45;
+    /// <summary>
+    /// Performance Engine profile: ultra_lightweight | balanced | compatibility.
+    /// </summary>
+    public string PerformanceProfile { get; set; } = "balanced";
 }

@@ -73,6 +73,25 @@ WAR_C_API int32_t war_c_create_secure_temp_dir(
     wchar_t* out_dir_path,
     uint32_t out_capacity_chars);
 
+/* Writes the host native CPU architecture label (e.g. "x64", "arm64", "x86").
+   Returns 0 on success. */
+WAR_C_API int32_t war_c_get_cpu_arch(wchar_t* out_arch, uint32_t out_capacity_chars);
+
+/* Samples total system CPU times (100ns FILETIME units) via GetSystemTimes.
+   Caller computes utilization delta across two samples without a daemon.
+   Returns 0 on success, Win32 error code on failure. */
+WAR_C_API int32_t war_c_sample_cpu_times(
+    uint64_t* out_idle,
+    uint64_t* out_kernel,
+    uint64_t* out_user);
+
+/* Reads Working Set and Private Usage (bytes) for a running process PID
+   via K32GetProcessMemoryInfo. Returns 0 on success, Win32 error on failure. */
+WAR_C_API int32_t war_c_get_process_memory_bytes(
+    uint32_t pid,
+    uint64_t* out_working_set,
+    uint64_t* out_private_bytes);
+
 #ifdef __cplusplus
 }
 #endif

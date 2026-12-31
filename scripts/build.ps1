@@ -69,7 +69,7 @@ $NativeCOut = Join-Path $StagingDir "WAR.Native.C.dll"
     -DWAR_HELPERS_EXPORTS -DUNICODE -D_UNICODE `
     (Join-Path $NativeCDir "system_helpers.c") `
     -o $NativeCOut `
-    -lkernel32 -ladvapi32 -lshell32
+    -lkernel32 -ladvapi32 -lshell32 -lpsapi
 if ($LASTEXITCODE -ne 0) { throw "Failed to compile WAR.Native.C.dll" }
 
 Write-Host "==> Building war-window.exe (C11 Win32 window brander)..."
@@ -119,11 +119,14 @@ $NativeCppOut = Join-Path $StagingDir "WAR.Native.dll"
     (Join-Path $NativeCppDir "ApkSignatureVerifier.cpp") `
     (Join-Path $NativeCppDir "AppRegistryDb.cpp") `
     (Join-Path $NativeCppDir "AuroraBackend.cpp") `
+    (Join-Path $NativeCppDir "AclLayer.cpp") `
     (Join-Path $NativeCppDir "AdbClient.cpp") `
+    (Join-Path $NativeCppDir "GraphicsProbe.cpp") `
     (Join-Path $NativeCppDir "ProcessBridge.cpp") `
     (Join-Path $NativeCppDir "RuntimeBridge.cpp") `
+    (Join-Path $NativeCppDir "WnrProbe.cpp") `
     -o $NativeCppOut `
-    -lws2_32 -lbcrypt -lcrypt32 -lwinhttp -lkernel32 -luser32
+    -lws2_32 -lbcrypt -lcrypt32 -lwinhttp -lopengl32 -lgdi32 -liphlpapi -lwinmm -lkernel32 -luser32
 if ($LASTEXITCODE -ne 0) { throw "Failed to compile WAR.Native.dll" }
 
 # 3. Publish C# WAR.Core (WAR.exe) with portable self-contained .NET 8 by default
@@ -132,7 +135,7 @@ if (-not $FrameworkDependent) {
     Write-Host "    Mode: Portable self-contained .NET 8 (no external .NET install required)"
     # Clean stale files from earlier framework-dependent builds before staging self-contained runtime.
     if (Test-Path $StagingDir) {
-        Get-ChildItem -Path $StagingDir -Exclude "WAR.Native.C.dll", "WAR.Native.dll", "war-window.exe", "installer", "scripts", "runtime", "storage", "Android.engine" |
+        Get-ChildItem -Path $StagingDir -Exclude "WAR.Native.C.dll", "WAR.Native.dll", "war-window.exe", "store.exe", "installer", "scripts", "runtime", "storage", "Android.engine" |
             Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
@@ -198,6 +201,7 @@ if (Test-Path $WarIconSrc) {
 Copy-Item -Path (Join-Path $RepoRoot "LICENSE") -Destination $StagingDir -Force
 Copy-Item -Path (Join-Path $RepoRoot "THIRD_PARTY_NOTICES.md") -Destination $StagingDir -Force
 Copy-Item -Path (Join-Path $RepoRoot "README.md") -Destination $StagingDir -Force
+Copy-Item -Path (Join-Path $RepoRoot "CHANGELOG.md") -Destination $StagingDir -Force
 
 # 4b. Embed portable Android.engine runtime folder when present (excludes user storage data)
 $EngineSrc = Join-Path $RepoRoot "Android.engine"
@@ -303,3 +307,6 @@ if ($BuildInstaller) {
 }
 
 Write-Host "==> Build complete: $StagingDir"
+if (-not (Test-Path $StoreExeOut)) {
+    throw "Build verification failed: store.exe is missing from '$StagingDir'."
+}
