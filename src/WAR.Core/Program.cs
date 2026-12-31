@@ -14,6 +14,24 @@ internal static class Program
     [DllImport("kernel32.dll")]
     private static extern bool AttachConsole(int dwProcessId);
 
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFileW(
+        string lpFileName,
+        uint dwDesiredAccess,
+        uint dwShareMode,
+        IntPtr lpSecurityAttributes,
+        uint dwCreationDisposition,
+        uint dwFlagsAndAttributes,
+        IntPtr hTemplateFile);
+
+    private const uint GenericRead = 0x80000000;
+    private const uint GenericWrite = 0x40000000;
+    private const uint FileShareRead = 0x00000001;
+    private const uint FileShareWrite = 0x00000002;
+    private const uint OpenExisting = 3;
+    private static bool _consoleAttached;
+    private static bool _consoleBindAttempted;
+
     private const int AttachParentProcess = -1;
     private const uint MbIconError = 0x00000010;
     private const uint MbIconWarning = 0x00000030;
@@ -41,6 +59,10 @@ internal static class Program
 
         // Parse CLI commands cleanly (no arbitrary shell execution).
         var first = args[0];
+        if (first.StartsWith("-", StringComparison.Ordinal))
+        {
+            EnsureConsoleBound();
+        }
         switch (first.ToLowerInvariant())
         {
             case "--help":
@@ -1452,13 +1474,14 @@ internal static class Program
 
         if (!applyYes && !dryRun)
         {
-            if (Console.IsInputRedirected)
+            if (!_consoleAttached && Console.IsInputRedirected)
             {
                 WriteConsole("Run 'WAR.exe --update --apply' to generate and run %USERPROFILE%\\.war.update\\update.bat (installed apps are preserved).");
                 return 0;
             }
             WriteConsole("");
             Console.Write($"Download and install WAR v{chosen.Version} now? Installed apps will be kept. [y/N]: ");
+            Console.Out.Flush();
             var answer = Console.ReadLine()?.Trim();
             if (!string.Equals(answer, "y", StringComparison.OrdinalIgnoreCase) &&
                 !string.Equals(answer, "yes", StringComparison.OrdinalIgnoreCase))
@@ -1530,21 +1553,51 @@ internal static class Program
           WAR.exe --list-apps
           WAR.exe --uninstall-app <package.name>
           WAR.exe --stop-runtime
-          WAR.exe --version
           WAR.exe --help
         """;
+
+    private static void EnsureConsoleBound()
+    {
+        if (_consoleBindAttempted) return;
+        _consoleBindAttempted = true;
+
+        try
+        {
+            if (Console.IsOutputRedirected) return;
+            if (!AttachConsole(AttachParentProcess)) return;
+
+            var conOut = CreateFileW("CONOUT$", GenericWrite, FileShareRead | FileShareWrite, IntPtr.Zero, OpenExisting, 0, IntPtr.Zero);
+            if (!conOut.IsInvalid)
+            {
+                var outStream = new FileStream(conOut, FileAccess.Write);
+                var writer = new StreamWriter(outStream, new System.Text.UTF8Encoding(false)) { AutoFlush = true };
+                Console.SetOut(writer);
+                Console.SetError(writer);
+            }
+
+            if (!Console.IsInputRedirected)
+            {
+                var conIn = CreateFileW("CONIN$", GenericRead, FileShareRead | FileShareWrite, IntPtr.Zero, OpenExisting, 0, IntPtr.Zero);
+                if (!conIn.IsInvalid)
+                {
+                    var inStream = new FileStream(conIn, FileAccess.Read);
+                    Console.SetIn(new StreamReader(inStream, System.Text.Encoding.UTF8));
+                }
+            }
+            _consoleAttached = true;
+        }
+        catch
+        {
+        }
+    }
 
     private static void WriteConsole(string text)
     {
         try
         {
-            if (Console.IsOutputRedirected)
-            {
-                Console.Out.WriteLine(text);
-                return;
-            }
-            AttachConsole(AttachParentProcess);
+            EnsureConsoleBound();
             Console.Out.WriteLine(text);
+            Console.Out.Flush();
         }
         catch
         {
