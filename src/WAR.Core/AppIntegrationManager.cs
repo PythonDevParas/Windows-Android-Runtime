@@ -169,6 +169,60 @@ public sealed class AppIntegrationManager
         }
     }
 
+    /// <summary>
+    /// Extracts an APK's raster launcher icon (PNG/JPEG/WebP/ICO) into outputDir for
+    /// immediate preview inside the WAR installer window. Returns null for XML-only
+    /// or invalid entries so the installer falls back cleanly to a neutral monogram.
+    /// </summary>
+    public static string? ExtractPreviewIcon(string apkPath, string? entryPath, string outputDir)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(apkPath) || !File.Exists(apkPath) ||
+                string.IsNullOrWhiteSpace(entryPath) || string.IsNullOrWhiteSpace(outputDir))
+                return null;
+
+            using var fs = new FileStream(apkPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            using var archive = new ZipArchive(fs, ZipArchiveMode.Read, leaveOpen: false);
+            var entry = archive.GetEntry(entryPath);
+            if (entry is null || entry.Length <= 0 || entry.Length > 4 * 1024 * 1024)
+                return null;
+
+            using var ms = new MemoryStream();
+            using (var es = entry.Open()) es.CopyTo(ms);
+            var bytes = ms.ToArray();
+
+            string? ext = DetectRasterImageExtension(bytes);
+            if (ext is null) return null;
+
+            Directory.CreateDirectory(outputDir);
+            var outPath = Path.Combine(outputDir, "preview" + ext);
+            File.WriteAllBytes(outPath, bytes);
+            return outPath;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static string? DetectRasterImageExtension(byte[] data)
+    {
+        if (data.Length >= 8 &&
+            data[0] == 0x89 && data[1] == 0x50 && data[2] == 0x4E && data[3] == 0x47 &&
+            data[4] == 0x0D && data[5] == 0x0A && data[6] == 0x1A && data[7] == 0x0A)
+            return ".png";
+        if (data.Length >= 3 && data[0] == 0xFF && data[1] == 0xD8 && data[2] == 0xFF)
+            return ".jpg";
+        if (data.Length >= 12 &&
+            data[0] == 'R' && data[1] == 'I' && data[2] == 'F' && data[3] == 'F' &&
+            data[8] == 'W' && data[9] == 'E' && data[10] == 'B' && data[11] == 'P')
+            return ".webp";
+        if (data.Length >= 4 && data[0] == 0x00 && data[1] == 0x00 && data[2] == 0x01 && data[3] == 0x00)
+            return ".ico";
+        return null;
+    }
+
     public int SyncAllStartMenuShortcuts(string warExePath)
     {
         var root = GetAppsRootDirectory();

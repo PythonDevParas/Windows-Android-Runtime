@@ -1,5 +1,5 @@
 /*
- * WAR FPS Booster.exe - Lightweight standalone native Win32 launcher for WAR FPS optimization.
+ * WAR-FPS-Booster.exe - Lightweight standalone native Win32 launcher for WAR FPS optimization.
  *
  * Runs "WAR.exe --fps-boost --diagnose" to show real tinydroid.log frame bottlenecks and
  * free RAM / power plan status, then lets the user enable WAR's legitimate FPS optimizations
@@ -150,7 +150,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nSho
 
     wchar_t war_exe[MAX_PATH], work_dir[MAX_PATH];
     if (!locate_war_exe(war_exe, MAX_PATH, work_dir, MAX_PATH)) {
-        show_error(L"WAR.exe was not found next to WAR FPS Booster.exe or under %LOCALAPPDATA%\\Programs\\WAR.");
+        show_error(L"WAR.exe was not found next to WAR-FPS-Booster.exe or under %LOCALAPPDATA%\\Programs\\WAR.");
         return 1;
     }
 

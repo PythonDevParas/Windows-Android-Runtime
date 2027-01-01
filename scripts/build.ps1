@@ -87,7 +87,7 @@ $StoreIconArgs = @()
 $WindresExe = Join-Path $MinGwBin "windres.exe"
 $StoreIconPath = Join-Path $RepoRoot "icon\store-icon.ico"
 if (-not (Test-Path $StoreIconPath)) {
-    $StoreIconPath = Join-Path $RepoRoot "icon\War-icon.ico"
+    $StoreIconPath = Join-Path $RepoRoot "icon\WAR.ico"
 }
 $StoreResObj = $null
 if ((Test-Path $WindresExe) -and (Test-Path $StoreIconPath)) {
@@ -109,10 +109,10 @@ if ((Test-Path $WindresExe) -and (Test-Path $StoreIconPath)) {
 if ($StoreResObj) { Remove-Item -LiteralPath $StoreResObj -Force -ErrorAction SilentlyContinue }
 if ($LASTEXITCODE -ne 0) { throw "Failed to compile store.exe" }
 
-Write-Host "==> Building WAR updater.exe (C11 standalone updater launcher)..."
-$UpdaterExeOut = Join-Path $StagingDir "WAR updater.exe"
+Write-Host "==> Building WAR-Updater.exe (C11 standalone updater launcher)..."
+$UpdaterExeOut = Join-Path $StagingDir "WAR-Updater.exe"
 $UpdaterIconArgs = @()
-$UpdaterIconPath = Join-Path $RepoRoot "icon\War-icon.ico"
+$UpdaterIconPath = Join-Path $RepoRoot "icon\WAR-Updater.ico"
 $UpdaterResObj = $null
 if ((Test-Path $WindresExe) -and (Test-Path $UpdaterIconPath)) {
     $UpdaterRc = Join-Path $env:TEMP ("war-updater-" + [Guid]::NewGuid().ToString("N") + ".rc")
@@ -131,12 +131,12 @@ if ((Test-Path $WindresExe) -and (Test-Path $UpdaterIconPath)) {
     -o $UpdaterExeOut `
     -luser32 -lkernel32 -lshell32
 if ($UpdaterResObj) { Remove-Item -LiteralPath $UpdaterResObj -Force -ErrorAction SilentlyContinue }
-if ($LASTEXITCODE -ne 0) { throw "Failed to compile WAR updater.exe" }
+if ($LASTEXITCODE -ne 0) { throw "Failed to compile WAR-Updater.exe" }
 
-Write-Host "==> Building WAR FPS Booster.exe (C11 standalone FPS optimizer launcher)..."
-$FpsBoosterExeOut = Join-Path $StagingDir "WAR FPS Booster.exe"
+Write-Host "==> Building WAR-FPS-Booster.exe (C11 standalone FPS optimizer launcher)..."
+$FpsBoosterExeOut = Join-Path $StagingDir "WAR-FPS-Booster.exe"
 $FpsBoosterIconArgs = @()
-$FpsBoosterIconPath = Join-Path $RepoRoot "icon\War-icon.ico"
+$FpsBoosterIconPath = Join-Path $RepoRoot "icon\WAR-FPS-Booster.ico"
 $FpsBoosterResObj = $null
 if ((Test-Path $WindresExe) -and (Test-Path $FpsBoosterIconPath)) {
     $FpsBoosterRc = Join-Path $env:TEMP ("war-fpsboost-" + [Guid]::NewGuid().ToString("N") + ".rc")
@@ -155,7 +155,7 @@ if ((Test-Path $WindresExe) -and (Test-Path $FpsBoosterIconPath)) {
     -o $FpsBoosterExeOut `
     -luser32 -lkernel32 -lshell32
 if ($FpsBoosterResObj) { Remove-Item -LiteralPath $FpsBoosterResObj -Force -ErrorAction SilentlyContinue }
-if ($LASTEXITCODE -ne 0) { throw "Failed to compile WAR FPS Booster.exe" }
+if ($LASTEXITCODE -ne 0) { throw "Failed to compile WAR-FPS-Booster.exe" }
 
 # 2. Build C++20 native runtime bridge & ADB client DLL (fully static MinGW runtime)
 Write-Host "==> Building WAR.Native.dll (C++20)..."
@@ -183,7 +183,7 @@ if (-not $FrameworkDependent) {
     Write-Host "    Mode: Portable self-contained .NET 8 (no external .NET install required)"
     # Clean stale files from earlier framework-dependent builds before staging self-contained runtime.
     if (Test-Path $StagingDir) {
-        Get-ChildItem -Path $StagingDir -Exclude "WAR.Native.C.dll", "WAR.Native.dll", "war-window.exe", "store.exe", "WAR updater.exe", "WAR FPS Booster.exe", "installer", "scripts", "runtime", "storage", "Android.engine" |
+        Get-ChildItem -Path $StagingDir -Exclude "WAR.Native.C.dll", "WAR.Native.dll", "war-window.exe", "store.exe", "WAR-Updater.exe", "WAR-FPS-Booster.exe", "installer", "scripts", "runtime", "storage", "Android.engine" |
             Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
@@ -239,11 +239,16 @@ Copy-Item -Path (Join-Path $RepoRoot "scripts\*.reg") -Destination (Join-Path $S
 if (Test-Path (Join-Path $RepoRoot "scripts\register_war_associations.reg")) {
     Copy-Item -Path (Join-Path $RepoRoot "scripts\register_war_associations.reg") -Destination $StagingDir -Force
 }
-$WarIconSrc = Join-Path $RepoRoot "icon\War-icon.ico"
+$WarIconSrc = Join-Path $RepoRoot "icon\WAR.ico"
+$IconStageDir = Join-Path $StagingDir "icon"
+New-Item -ItemType Directory -Force -Path $IconStageDir | Out-Null
+foreach ($iconFile in @("WAR.ico", "WAR-Updater.ico", "WAR-Uninstaller.ico", "WAR-FPS-Booster.ico", "store-icon.ico", "War-icon.ico")) {
+    $srcIco = Join-Path $RepoRoot ("icon\" + $iconFile)
+    if (Test-Path $srcIco) {
+        Copy-Item -Path $srcIco -Destination $IconStageDir -Force
+    }
+}
 if (Test-Path $WarIconSrc) {
-    $IconStageDir = Join-Path $StagingDir "icon"
-    New-Item -ItemType Directory -Force -Path $IconStageDir | Out-Null
-    Copy-Item -Path $WarIconSrc -Destination $IconStageDir -Force
     Copy-Item -Path $WarIconSrc -Destination $InstallerStage -Force
 }
 Copy-Item -Path (Join-Path $RepoRoot "LICENSE") -Destination $StagingDir -Force
@@ -359,8 +364,8 @@ if (-not (Test-Path $StoreExeOut)) {
     throw "Build verification failed: store.exe is missing from '$StagingDir'."
 }
 if (-not (Test-Path $UpdaterExeOut)) {
-    throw "Build verification failed: WAR updater.exe is missing from '$StagingDir'."
+    throw "Build verification failed: WAR-Updater.exe is missing from '$StagingDir'."
 }
 if (-not (Test-Path $FpsBoosterExeOut)) {
-    throw "Build verification failed: WAR FPS Booster.exe is missing from '$StagingDir'."
+    throw "Build verification failed: WAR-FPS-Booster.exe is missing from '$StagingDir'."
 }

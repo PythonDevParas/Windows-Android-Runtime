@@ -242,6 +242,10 @@ public sealed class IpcStatusMessage
     [JsonPropertyName("app_name")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? AppName { get; set; }
+
+    [JsonPropertyName("icon_path")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? IconPath { get; set; }
 }
 
 public sealed class IpcClientCommand

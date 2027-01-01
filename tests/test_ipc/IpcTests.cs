@@ -39,7 +39,10 @@ internal static class IpcTests
                     time.sleep(0.05)
                 assert len(received) == 2, f'Expected 2 messages, got {received}'
                 assert received[0]['progress'] is None
+                assert received[0]['compat_status'] == 'Compatible'
                 assert received[1]['progress'] == 45
+                assert received[1]['app_name'] == 'Sample Game'
+                assert received[1]['icon_path'] == r'C:\temp\preview.png'
                 assert c.send_cancel('install')
                 time.sleep(0.2)
                 c.close()
@@ -66,12 +69,15 @@ internal static class IpcTests
                 File = "sample.apk",
                 Status = "checking",
                 Progress = null,
+                CompatStatus = "Compatible",
                 Message = "Checking APK..."
             });
             await server.SendStatusAsync(new IpcStatusMessage
             {
                 Operation = "install",
                 File = "sample.apk",
+                AppName = "Sample Game",
+                IconPath = @"C:\temp\preview.png",
                 Status = "installing",
                 Progress = 45,
                 Message = "Installing package..."

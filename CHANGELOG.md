@@ -2,6 +2,24 @@
 
 All notable changes to Win-Android Runtime (WAR) are documented in this file.
 
+## [1.0.5] - 2027-01-01 — WAR 1.0.5 — Modern Installer & Custom Icons
+
+Developer: **Paras Tech Industries**
+
+### Added & Improved
+- **Modern `WAR installer` progress window (real APK name & icon):**
+  - Redesigned `src/WAR.Installer/progress_window.py` into a compact Windows 11-style rounded card layout (`#FFFFFF` card on `#F3F5F9`, `Segoe UI` typography, `56×56` rounded icon tile, slim pill progress bar with right-aligned `%`, color-coded compatibility/warning pill, and polished `Cancel`/`Close` button). Title remains `WAR installer`.
+  - Added `AppIntegrationManager.ExtractPreviewIcon(...)` (validates PNG/JPEG/WebP/ICO magic bytes up to 4 MB), `IpcStatusMessage.IconPath`, and `compat_status`/`icon_path` passthrough in `ipc_client.py`.
+  - `InstallManager.cs` now extracts and sends the APK's real app name and real icon immediately after package load so both the installer tile and window/taskbar icon show the actual app (falling back to a clean monogram for XML-only adaptive icons instead of WAR's icon).
+  - Requests the `256×256` frame first when loading multi-size `.ico` files so downscaled icons render sharply.
+- **Renamed EXEs & updated custom icons:**
+  - `WAR.exe` → `icon\WAR.ico`
+  - `WAR-Updater.exe` (renamed from `WAR updater.exe`) → `icon\WAR-Updater.ico`
+  - `WAR-Uninstaller.exe` → `icon\WAR-Uninstaller.ico` (both embedded EXE icon and runtime window icon)
+  - `WAR-FPS-Booster.exe` (renamed from `WAR FPS Booster.exe`) → `icon\WAR-FPS-Booster.ico`
+  - Updated `installer/WAR-Setup.iss`, `scripts/build.ps1`, `Program.cs` (`--info` / `--test`), `war_updater.c`, and `war_fps_booster.c` references accordingly, and updated `icon/installer-app.ico`.
+  - Updated `tests/test_ipc/IpcTests.cs` to verify `compat_status`, `app_name`, and `icon_path` over the real C# ↔ Python named pipe.
+
 ## [1.0.4] - 2027-01-01 — WAR 1.0.4 — FPS Booster & F1 AI Keymapping
 
 Developer: **Paras Tech Industries**

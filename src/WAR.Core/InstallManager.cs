@@ -41,6 +41,7 @@ public sealed class InstallManager
         var fileName = Path.GetFileName(apkPath ?? string.Empty);
         var runtime = _runtimeManager.ActiveRuntime;
         string? warningBanner = null;
+        string? previewIconPath = null;
         PreparedInstallPackage? prepared = null;
 
         try
@@ -145,6 +146,23 @@ public sealed class InstallManager
             }
 
             var apk = prepared.EffectiveApk;
+            var previewIconDir = NativeBridge.CreateSecureTempDir("icon");
+            if (!string.IsNullOrWhiteSpace(previewIconDir))
+            {
+                previewIconPath = AppIntegrationManager.ExtractPreviewIcon(apk.FilePath, apk.IconEntryPath, previewIconDir);
+            }
+            // Show the real APK app name and icon immediately after loading the package.
+            await reportStatus(new IpcStatusMessage
+            {
+                Operation = "install",
+                File = apk.FileName,
+                AppName = apk.ApplicationName,
+                IconPath = previewIconPath,
+                Status = "checking",
+                Progress = null,
+                Message = $"Checking compatibility for {apk.ApplicationName}...",
+                CanCancel = true
+            });
             var splitSummary = prepared.FormatSplitSummary();
             _logger.Info("InstallManager",
                 $"Inspected '{apk.FileName}': pkg={apk.PackageName}, app='{apk.ApplicationName}', " +
@@ -172,7 +190,8 @@ public sealed class InstallManager
                     $"missing=[{missingList}] | requiredSplitTypes='{apk.RequiredSplitTypes ?? ""}'",
                     warningBanner,
                     apk.ApplicationName,
-                    ApkCompatibilityStatus.Unsupported);
+                    ApkCompatibilityStatus.Unsupported,
+                    previewIconPath);
             }
 
             // 2. Detect runtime.
@@ -223,7 +242,8 @@ public sealed class InstallManager
                     string.Join(" | ", compatReport.Blockers) + tdLog,
                     warningBanner,
                     apk.ApplicationName,
-                    compatReport.Status);
+                    compatReport.Status,
+                    previewIconPath);
             }
 
             cancellationToken.ThrowIfCancellationRequested();
@@ -243,6 +263,7 @@ public sealed class InstallManager
                 Operation = "install",
                 File = apk.FileName,
                 AppName = apk.ApplicationName,
+                IconPath = previewIconPath,
                 Status = "starting_runtime",
                 Progress = null,
                 Message = runtime.IsRuntimeRunning()
@@ -263,7 +284,8 @@ public sealed class InstallManager
                     startResult.UserMessage ?? "Failed to start Android runtime.",
                     startResult.DiagnosticDetail,
                     warningBanner,
-                    apk.ApplicationName);
+                    apk.ApplicationName,
+                    iconPath: previewIconPath);
             }
 
             // Keep raw runtime window minimized while WAR Installer displays progress.
@@ -277,6 +299,7 @@ public sealed class InstallManager
                 Operation = "install",
                 File = apk.FileName,
                 AppName = apk.ApplicationName,
+                IconPath = previewIconPath,
                 Status = "connecting",
                 Progress = null,
                 Message = "Connecting to runtime...",
@@ -294,7 +317,8 @@ public sealed class InstallManager
                     connectResult.UserMessage ?? "Could not connect to runtime ADB endpoint.",
                     connectResult.DiagnosticDetail,
                     warningBanner,
-                    apk.ApplicationName);
+                    apk.ApplicationName,
+                    iconPath: previewIconPath);
             }
 
             cancellationToken.ThrowIfCancellationRequested();
@@ -308,6 +332,7 @@ public sealed class InstallManager
                 Operation = "install",
                 File = apk.FileName,
                 AppName = apk.ApplicationName,
+                IconPath = previewIconPath,
                 Status = "installing",
                 Progress = null,
                 Message = prepared.IsSplitInstall
@@ -328,6 +353,7 @@ public sealed class InstallManager
                     Operation = "install",
                     File = apk.FileName,
                     AppName = apk.ApplicationName,
+                    IconPath = previewIconPath,
                     Status = "installing",
                     Progress = pct,
                     Message = pct is null
@@ -359,6 +385,7 @@ public sealed class InstallManager
                     Operation = "install",
                     File = apk.FileName,
                     AppName = apk.ApplicationName,
+                    IconPath = previewIconPath,
                     Status = "cancelled",
                     Progress = null,
                     Message = "Installation cancelled.",
@@ -376,7 +403,8 @@ public sealed class InstallManager
                     installResult.UserMessage ?? "APK installation failed.",
                     installResult.DiagnosticDetail,
                     warningBanner,
-                    apk.ApplicationName);
+                    apk.ApplicationName,
+                    iconPath: previewIconPath);
             }
 
             // 7. Confirm registered package metadata, save icon, and create Desktop & Start Menu shortcuts.
@@ -385,6 +413,7 @@ public sealed class InstallManager
                 Operation = "install",
                 File = apk.FileName,
                 AppName = apk.ApplicationName,
+                IconPath = previewIconPath,
                 Status = "registering",
                 Progress = null,
                 Message = "Registering application and creating shortcuts...",
@@ -434,6 +463,7 @@ public sealed class InstallManager
                     Operation = "install",
                     File = apk.FileName,
                     AppName = apk.ApplicationName,
+                    IconPath = savedRecord?.IconPath ?? previewIconPath,
                     Status = "launching",
                     Progress = null,
                     Message = $"Launching {apk.ApplicationName}...",
@@ -455,7 +485,8 @@ public sealed class InstallManager
                         $"Installed {apk.ApplicationName}, but failed to launch it: {launchResult.UserMessage}",
                         launchResult.DiagnosticDetail,
                         warningBanner,
-                        apk.ApplicationName);
+                        apk.ApplicationName,
+                        iconPath: savedRecord?.IconPath ?? previewIconPath);
                 }
             }
 
@@ -465,6 +496,7 @@ public sealed class InstallManager
                 Operation = "install",
                 File = apk.FileName,
                 AppName = apk.ApplicationName,
+                IconPath = savedRecord?.IconPath ?? previewIconPath,
                 Status = "completed",
                 Progress = 100,
                 Message = isHiddenPackage
@@ -516,7 +548,8 @@ public sealed class InstallManager
         string? diagnosticDetail = null,
         string? warning = null,
         string? appName = null,
-        string? compatStatus = null)
+        string? compatStatus = null,
+        string? iconPath = null)
     {
         _logger.Error("InstallManager", $"[{errorCode}] {userMessage}" +
             (string.IsNullOrEmpty(diagnosticDetail) ? "" : $" | {diagnosticDetail}"));
@@ -526,6 +559,7 @@ public sealed class InstallManager
             Operation = "install",
             File = fileName,
             AppName = appName,
+            IconPath = iconPath,
             Status = "failed",
             Progress = null,
             Message = userMessage,

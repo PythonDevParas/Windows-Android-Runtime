@@ -1519,8 +1519,8 @@ internal static class Program
         {
             ["WAR.exe"] = File.Exists(Path.Combine(baseDir, "WAR.exe")),
             ["store.exe"] = File.Exists(Path.Combine(baseDir, "store.exe")),
-            ["WAR updater.exe"] = File.Exists(Path.Combine(baseDir, "WAR updater.exe")),
-            ["WAR FPS Booster.exe"] = File.Exists(Path.Combine(baseDir, "WAR FPS Booster.exe")),
+            ["WAR-Updater.exe"] = File.Exists(Path.Combine(baseDir, "WAR-Updater.exe")),
+            ["WAR-FPS-Booster.exe"] = File.Exists(Path.Combine(baseDir, "WAR-FPS-Booster.exe")),
             ["WAR-Uninstaller.exe"] = File.Exists(Path.Combine(baseDir, "WAR-Uninstaller.exe")),
             ["war-window.exe"] = File.Exists(Path.Combine(baseDir, "war-window.exe")),
             ["installer/WARInstaller.exe"] = File.Exists(Path.Combine(baseDir, "installer", "WARInstaller.exe")),
@@ -1640,7 +1640,7 @@ internal static class Program
         if (st.Detected) Pass("Android.engine", $"Found Tinydroid v{st.Version ?? "unknown"} at {st.ExecutablePath}");
         else Fail("Android.engine", "Missing Android.engine\\tinydroid.exe or image\\system\\");
 
-        foreach (var rel in new[] { "store.exe", "WAR updater.exe", "WAR FPS Booster.exe", "WAR-Uninstaller.exe", "war-window.exe", Path.Combine("installer", "WARInstaller.exe") })
+        foreach (var rel in new[] { "store.exe", "WAR-Updater.exe", "WAR-FPS-Booster.exe", "WAR-Uninstaller.exe", "war-window.exe", Path.Combine("installer", "WARInstaller.exe") })
         {
             var full = Path.Combine(baseDir, rel);
             if (File.Exists(full)) Pass(rel, $"{new FileInfo(full).Length} bytes");
@@ -2110,7 +2110,7 @@ internal static class Program
 
     private static string GetHelpText() =>
         """
-        Win-Android Runtime (WAR) 1.0.4 - Paras Tech Industries
+        Win-Android Runtime (WAR) 1.0.5 - Paras Tech Industries
 
         Usage:
           WAR.exe <file.apk|file.xapk|file.apks|file.apkm> [--no-launch] [--headless]

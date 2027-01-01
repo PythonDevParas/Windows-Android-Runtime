@@ -1,5 +1,5 @@
 /*
- * WAR updater.exe - Lightweight standalone native Win32 updater launcher for WAR.
+ * WAR-Updater.exe - Lightweight standalone native Win32 updater launcher for WAR.
  *
  * Checks "<same folder>\WAR.exe" --update --check (fallback: %LOCALAPPDATA%\Programs\WAR\WAR.exe)
  * via a redirected pipe, shows a native Windows dialog with available updates, and on confirmation
@@ -203,8 +203,8 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nSho
     wchar_t work_dir[MAX_PATH];
     if (!locate_war_exe(war_exe, MAX_PATH, work_dir, MAX_PATH)) {
         show_error(
-            L"WAR.exe was not found next to WAR updater.exe or under %LOCALAPPDATA%\\Programs\\WAR.\n\n"
-            L"Place WAR updater.exe inside your WAR folder and try again.");
+            L"WAR.exe was not found next to WAR-Updater.exe or under %LOCALAPPDATA%\\Programs\\WAR.\n\n"
+            L"Place WAR-Updater.exe inside your WAR folder and try again.");
         return 1;
     }
 

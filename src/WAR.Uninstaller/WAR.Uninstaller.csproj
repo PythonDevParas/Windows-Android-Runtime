@@ -11,8 +11,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ApplicationManifest>..\WAR.Core\app.manifest</ApplicationManifest>
-    <ApplicationIcon>..\..\icon\War-icon.ico</ApplicationIcon>
-    <Version>1.0.4</Version>
+    <ApplicationIcon>..\..\icon\WAR-Uninstaller.ico</ApplicationIcon>
+    <Version>1.0.5</Version>
     <Company>Paras Tech Industries</Company>
     <Product>WAR App Uninstaller</Product>
     <Description>Lightweight standalone uninstaller for Android apps installed via WAR (Android.engine).</Description>

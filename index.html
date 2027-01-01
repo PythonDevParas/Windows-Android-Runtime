@@ -93,7 +93,7 @@
 
     <div class="card">
       <strong>Update easily:</strong>
-      <p style="margin: 8px 0 4px;">Double-click <code>WAR updater.exe</code> (or run <code>WAR.exe --update</code>) to compare your installed version against this endpoint. If a newer version is available, WAR generates <code>%USERPROFILE%\.war.update\update.bat</code>, verifies the SHA-256 checksum, and updates WAR <strong>without deleting your installed Android apps</strong>.</p>
+      <p style="margin: 8px 0 4px;">Double-click <code>WAR-Updater.exe</code> (or run <code>WAR.exe --update</code>) to compare your installed version against this endpoint. If a newer version is available, WAR generates <code>%USERPROFILE%\.war.update\update.bat</code>, verifies the SHA-256 checksum, and updates WAR <strong>without deleting your installed Android apps</strong>.</p>
     </div>
 
     <div id="release-list"></div>
@@ -107,8 +107,18 @@
   <script type="application/json" id="war-updates">
   {
     "project": "Win-Android Runtime (WAR)",
-    "latest": "1.0.4",
+    "latest": "1.0.5",
     "releases": [
+      {
+        "version": "1.0.5",
+        "tag": "v1.0.5",
+        "title": "WAR 1.0.5 — Modern Installer & Custom Icons",
+        "released_at": "2027-01-01",
+        "zip_url": "https://github.com/PythonDevParas/Windows-Android-Runtime/releases/download/v1.0.5/WAR-1.0.5-win-x64.zip",
+        "zip_sha256": "8e70edee174f02b751de6241e5c51d561018e6286c1d625afe643ded3ba17fb1",
+        "installer_url": "https://github.com/PythonDevParas/Windows-Android-Runtime/releases/download/v1.0.5/WAR.1.0.5.installer.exe",
+        "notes": "Modernizes the WAR installer progress window into a Windows 11-style rounded card layout that immediately loads and displays the APK's real app name and real icon (with sharp 256x256 .ico downscaling and monogram fallback for XML-only icons). Updates custom multi-resolution icons across WAR.exe, WAR-Updater.exe (renamed from WAR updater.exe), WAR-Uninstaller.exe, WAR-FPS-Booster.exe (renamed from WAR FPS Booster.exe), and installer-app.ico, and adds icon_path + compat_status IPC verification."
+      },
       {
         "version": "1.0.4",
         "tag": "v1.0.4",

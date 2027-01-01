@@ -299,7 +299,9 @@ internal sealed class UninstallerForm : Form
     {
         try
         {
-            var ico = Path.Combine(AppContext.BaseDirectory, "icon", "War-icon.ico");
+            var ico = Path.Combine(AppContext.BaseDirectory, "icon", "WAR-Uninstaller.ico");
+            if (!File.Exists(ico))
+                ico = Path.Combine(AppContext.BaseDirectory, "icon", "WAR.ico");
             if (File.Exists(ico))
             {
                 Icon = new Icon(ico);

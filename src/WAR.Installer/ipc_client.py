@@ -122,7 +122,9 @@ def validate_status_message(payload: object) -> Optional[dict]:
         "can_cancel": can_cancel,
         "error_code": payload.get("error_code") if isinstance(payload.get("error_code"), str) else None,
         "warning": payload.get("warning") if isinstance(payload.get("warning"), str) else None,
+        "compat_status": payload.get("compat_status") if isinstance(payload.get("compat_status"), str) else None,
         "app_name": payload.get("app_name") if isinstance(payload.get("app_name"), str) else None,
+        "icon_path": payload.get("icon_path") if isinstance(payload.get("icon_path"), str) else None,
     }
 
 
