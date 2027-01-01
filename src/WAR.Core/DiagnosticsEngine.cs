@@ -30,8 +30,8 @@ public sealed record DiagnosticReportPayload(
 /// </summary>
 public static class DiagnosticsEngine
 {
-    public const string WarVersion = "1.0.3";
-    public const string ReleaseTitle = "WAR 1.0.3 — Split Bundles & Store/microG Clarity";
+    public const string WarVersion = "1.0.4";
+    public const string ReleaseTitle = "WAR 1.0.4 — FPS Booster & F1 AI Keymapping";
 
     private static readonly Regex[] SecretPatterns =
     [

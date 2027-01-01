@@ -441,7 +441,7 @@ public sealed class InstallManager
                     CanCancel = false
                 });
 
-                _appIntegration?.LaunchWindowBrander(apk.ApplicationName, savedRecord?.IconPath, initialWaitSeconds: 30);
+                _appIntegration?.LaunchWindowBrander(apk.ApplicationName, savedRecord?.IconPath, initialWaitSeconds: 30, packageName: apk.PackageName);
 
                 var launchResult = await runtime.LaunchApplication(apk.PackageName, resolvedActivity, cancellationToken);
                 if (!launchResult.Success)

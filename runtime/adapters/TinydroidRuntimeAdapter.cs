@@ -298,6 +298,7 @@ public sealed class TinydroidRuntimeAdapter : IAndroidRuntime
                 $"CreateProcessW error {spawnErr}");
         }
         _lastPid = pid;
+        TryApplyConfiguredPriority(pid);
 
         // Wait until ADB responds or process exits early (e.g. exit code 3 in VM/container).
         var deadline = DateTime.UtcNow.AddSeconds(Math.Max(10, _config.RuntimeStartTimeoutSeconds));
@@ -759,6 +760,25 @@ public sealed class TinydroidRuntimeAdapter : IAndroidRuntime
     /// </summary>
     public void SetEphemeralLaunchConfig(WarConfig? effectiveConfig) =>
         _ephemeralLaunchConfig = effectiveConfig;
+
+    private void TryApplyConfiguredPriority(uint pid)
+    {
+        var cfg = _ephemeralLaunchConfig ?? _config;
+        var mode = (cfg.ProcessPriority ?? "normal").Trim().ToLowerInvariant();
+        if (mode is not ("above_normal" or "high")) return;
+        try
+        {
+            using var proc = System.Diagnostics.Process.GetProcessById((int)pid);
+            proc.PriorityClass = mode == "high"
+                ? System.Diagnostics.ProcessPriorityClass.High
+                : System.Diagnostics.ProcessPriorityClass.AboveNormal;
+            _logger.Info("TinydroidAdapter", $"Applied process priority '{proc.PriorityClass}' to tinydroid.exe PID {pid}.");
+        }
+        catch (Exception ex)
+        {
+            _logger.Warn("TinydroidAdapter", $"Could not set priority '{mode}' on PID {pid}: {ex.Message}");
+        }
+    }
 
     private List<string> BuildLaunchArguments(RuntimeDetectionResult det)
     {

@@ -133,6 +133,30 @@ if ((Test-Path $WindresExe) -and (Test-Path $UpdaterIconPath)) {
 if ($UpdaterResObj) { Remove-Item -LiteralPath $UpdaterResObj -Force -ErrorAction SilentlyContinue }
 if ($LASTEXITCODE -ne 0) { throw "Failed to compile WAR updater.exe" }
 
+Write-Host "==> Building WAR FPS Booster.exe (C11 standalone FPS optimizer launcher)..."
+$FpsBoosterExeOut = Join-Path $StagingDir "WAR FPS Booster.exe"
+$FpsBoosterIconArgs = @()
+$FpsBoosterIconPath = Join-Path $RepoRoot "icon\War-icon.ico"
+$FpsBoosterResObj = $null
+if ((Test-Path $WindresExe) -and (Test-Path $FpsBoosterIconPath)) {
+    $FpsBoosterRc = Join-Path $env:TEMP ("war-fpsboost-" + [Guid]::NewGuid().ToString("N") + ".rc")
+    $FpsBoosterResObj = Join-Path $env:TEMP ("war-fpsboost-" + [Guid]::NewGuid().ToString("N") + ".o")
+    Set-Content -LiteralPath $FpsBoosterRc -Value ("1 ICON `"" + ($FpsBoosterIconPath -replace '\\', '/') + "`"") -Encoding ASCII
+    & $WindresExe $FpsBoosterRc -O coff -o $FpsBoosterResObj
+    if ($LASTEXITCODE -eq 0 -and (Test-Path $FpsBoosterResObj)) {
+        $FpsBoosterIconArgs = @($FpsBoosterResObj)
+    }
+    Remove-Item -LiteralPath $FpsBoosterRc -Force -ErrorAction SilentlyContinue
+}
+& $GccExe -std=c11 -O2 -Wall -Wextra -mwindows -municode `
+    -DUNICODE -D_UNICODE `
+    (Join-Path $NativeCDir "war_fps_booster.c") `
+    @FpsBoosterIconArgs `
+    -o $FpsBoosterExeOut `
+    -luser32 -lkernel32 -lshell32
+if ($FpsBoosterResObj) { Remove-Item -LiteralPath $FpsBoosterResObj -Force -ErrorAction SilentlyContinue }
+if ($LASTEXITCODE -ne 0) { throw "Failed to compile WAR FPS Booster.exe" }
+
 # 2. Build C++20 native runtime bridge & ADB client DLL (fully static MinGW runtime)
 Write-Host "==> Building WAR.Native.dll (C++20)..."
 $NativeCppDir = Join-Path $RepoRoot "src\WAR.Native"
@@ -159,7 +183,7 @@ if (-not $FrameworkDependent) {
     Write-Host "    Mode: Portable self-contained .NET 8 (no external .NET install required)"
     # Clean stale files from earlier framework-dependent builds before staging self-contained runtime.
     if (Test-Path $StagingDir) {
-        Get-ChildItem -Path $StagingDir -Exclude "WAR.Native.C.dll", "WAR.Native.dll", "war-window.exe", "store.exe", "WAR updater.exe", "installer", "scripts", "runtime", "storage", "Android.engine" |
+        Get-ChildItem -Path $StagingDir -Exclude "WAR.Native.C.dll", "WAR.Native.dll", "war-window.exe", "store.exe", "WAR updater.exe", "WAR FPS Booster.exe", "installer", "scripts", "runtime", "storage", "Android.engine" |
             Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
@@ -336,4 +360,7 @@ if (-not (Test-Path $StoreExeOut)) {
 }
 if (-not (Test-Path $UpdaterExeOut)) {
     throw "Build verification failed: WAR updater.exe is missing from '$StagingDir'."
+}
+if (-not (Test-Path $FpsBoosterExeOut)) {
+    throw "Build verification failed: WAR FPS Booster.exe is missing from '$StagingDir'."
 }

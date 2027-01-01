@@ -24,6 +24,8 @@ internal static class TestRunner
             ("WAR-ACL (Android OS Compatibility Layer)", AclTests.RunAllAsync),
             ("WAR Native Runtime (WNR Experimental)", WnrTests.RunAllAsync),
             ("WAR Updater (index.html & update.bat)", UpdateManagerTests.RunAllAsync),
+            ("AI Keymapping (F1 Screenshot & DPAPI)", AiKeymapTests.RunAllAsync),
+            ("FPS Booster & Bottleneck Diagnostics", FpsBoosterTests.RunAllAsync),
             ("Installation Workflow & Cancellation", InstallManagerTests.RunAllAsync),
             ("Named Pipe IPC (C# <-> Python)", IpcTests.RunAllAsync),
         };

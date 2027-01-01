@@ -207,6 +207,37 @@ static void apply_branding(HWND hwnd, const wchar_t* title, HICON icon_big, HICO
     }
 }
 
+static void trigger_ai_keymap(const wchar_t* package_name) {
+    wchar_t self_path[MAX_PATH];
+    if (GetModuleFileNameW(NULL, self_path, MAX_PATH) == 0) return;
+    wchar_t* slash = wcsrchr(self_path, L'\\');
+    if (!slash) return;
+    *slash = L'\0';
+
+    wchar_t war_exe[MAX_PATH];
+    if (swprintf_s(war_exe, MAX_PATH, L"%ls\\WAR.exe", self_path) < 0) return;
+    DWORD attrs = GetFileAttributesW(war_exe);
+    if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0) return;
+
+    wchar_t cmd[1024];
+    if (package_name && package_name[0] != L'\0') {
+        swprintf_s(cmd, 1024, L"\"%ls\" --ai-keymap \"%ls\" --from-hotkey", war_exe, package_name);
+    } else {
+        swprintf_s(cmd, 1024, L"\"%ls\" --ai-keymap --from-hotkey", war_exe);
+    }
+
+    STARTUPINFOW si;
+    ZeroMemory(&si, sizeof(si));
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi;
+    ZeroMemory(&pi, sizeof(pi));
+
+    if (CreateProcessW(war_exe, cmd, NULL, NULL, FALSE, CREATE_UNICODE_ENVIRONMENT, NULL, self_path, &si, &pi)) {
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    }
+}
+
 int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nShowCmd) {
     (void)hInst;
     (void)hPrev;
@@ -251,6 +282,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nSho
     const wchar_t* app_title = argv[1];
     const wchar_t* icon_path = (argc >= 3 && argv[2][0] != L'\0') ? argv[2] : NULL;
     DWORD initial_wait_ms = (argc >= 4) ? (DWORD)(_wtoi(argv[3]) * 1000) : 25000;
+    const wchar_t* package_name = (argc >= 5 && argv[4][0] != L'\0') ? argv[4] : NULL;
     if (initial_wait_ms < 3000) initial_wait_ms = 25000;
 
     /* Never steal CPU from the game or Windows DWM. */
@@ -277,6 +309,8 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nSho
 
     ULONGLONG start_tick = GetTickCount64();
     ULONGLONG last_seen_tick = 0;
+    ULONGLONG last_f1_trigger_tick = 0;
+    int f1_was_down = 0;
     HWND last_hwnd = NULL;
     DWORD owner_pid = 0;
     int seen_once = 0;
@@ -315,6 +349,18 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nSho
             HICON reapply_sm = (!is_new_window && !window_has_icon(hwnd, ICON_SMALL)) ? icon_small : NULL;
             apply_branding(hwnd, app_title, reapply_big, reapply_sm);
             update_bottom_bar_clip(hwnd, &rgn_state);
+
+            /* F1 AI keymap shortcut: active ONLY when the Tinydroid game window is focused. */
+            if (GetForegroundWindow() == hwnd) {
+                int f1_down = (GetAsyncKeyState(VK_F1) & 0x8000) != 0;
+                if (f1_down && !f1_was_down && (now - last_f1_trigger_tick) > 4000) {
+                    last_f1_trigger_tick = now;
+                    trigger_ai_keymap(package_name);
+                }
+                f1_was_down = f1_down;
+            } else {
+                f1_was_down = 0;
+            }
         } else {
             if (!seen_once && (now - start_tick) > initial_wait_ms) {
                 break;
@@ -329,12 +375,13 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nSho
             }
         }
 
+        DWORD wait_ms = (hwnd != NULL && GetForegroundWindow() == hwnd) ? 60 : 200;
         if (stop_event) {
-            if (WaitForSingleObject(stop_event, 200) == WAIT_OBJECT_0) {
+            if (WaitForSingleObject(stop_event, wait_ms) == WAIT_OBJECT_0) {
                 break;
             }
         } else {
-            Sleep(200);
+            Sleep(wait_ms);
         }
     }
 

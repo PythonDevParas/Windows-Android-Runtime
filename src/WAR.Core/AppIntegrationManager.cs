@@ -278,7 +278,7 @@ public sealed class AppIntegrationManager
         }
     }
 
-    public void LaunchWindowBrander(string appName, string? iconPath, int initialWaitSeconds = 30)
+    public void LaunchWindowBrander(string appName, string? iconPath, int initialWaitSeconds = 30, string? packageName = null)
     {
         var helper = FindWindowHelperExe();
         if (helper is null)
@@ -293,6 +293,10 @@ public sealed class AppIntegrationManager
             iconPath ?? string.Empty,
             initialWaitSeconds.ToString()
         };
+        if (!string.IsNullOrWhiteSpace(packageName))
+        {
+            args.Add(packageName);
+        }
         var (rc, pid) = NativeBridge.SpawnProcess(helper, args, Path.GetDirectoryName(helper));
         if (rc == 0)
             _logger.Info("AppIntegration", $"Started window brander PID={pid} for '{appName}'.");

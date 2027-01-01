@@ -286,4 +286,8 @@ public sealed class WarConfig
     /// Performance Engine profile: ultra_lightweight | balanced | compatibility.
     /// </summary>
     public string PerformanceProfile { get; set; } = "balanced";
+    /// <summary>
+    /// Host process priority for tinydroid.exe: normal | above_normal | high.
+    /// </summary>
+    public string ProcessPriority { get; set; } = "normal";
 }

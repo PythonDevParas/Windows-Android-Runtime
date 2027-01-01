@@ -2,6 +2,27 @@
 
 All notable changes to Win-Android Runtime (WAR) are documented in this file.
 
+## [1.0.4] - 2027-01-01 — WAR 1.0.4 — FPS Booster & F1 AI Keymapping
+
+Developer: **Paras Tech Industries**
+
+### Added & Improved
+- **Standalone `WAR FPS Booster.exe` & `--fps-boost` CLI:**
+  - Lightweight native C11 Win32 launcher (zero background residency) that displays real `tinydroid.log` frame-timing bottlenecks, GPU/GLES3 offload status, free RAM, active Windows power plan, and top RAM-consuming processes, then offers one-click legitimate optimization.
+  - New `WAR.Core.FpsBooster` engine configures real OpenGL 4.3+ GPU vs. CPU fallback, `--game`, `--no-pack`, `--fps 60`, unlimited memory budget, optional `--565`, resolution presets (`default`, `balanced` `360x640@160` = `-30.6%` pixels, `ultra` `288x512@128` = `-55.6%` pixels), opt-in Windows High Performance power plan switching (`powercfg`), stale temp cleanup, and live priority updates.
+  - Added `WarConfig.ProcessPriority` (`normal | above_normal | high`, never `RealTime`), preserved in `WAR-ACL` launch config and applied on `StartRuntime()` only.
+  - Added `WAR FPS Booster.exe` to `--info`, `--test`, `scripts/build.ps1`, and Start Menu (`WAR Apps\WAR FPS Booster`).
+  - Added `tests/test_compatibility/FpsBoosterTests.cs`.
+- **F1 AI Keymapping (`--ai-keymap` & `--ai-keymap-config`):**
+  - Pressing `F1` while the Tinydroid window is focused captures a screenshot and asks the user-configured OpenAI-compatible endpoint to generate validated TinyDroid keybindings (with `.bak` backup and atomic write).
+  - API keys are encrypted per-user with Windows DPAPI (`CryptProtectData`); never stored in plaintext or logged.
+  - Includes pure-C# BGRA-to-PNG encoding, strict numeric-first Android keycode validation (rejecting Home/Back/F1, duplicates, out-of-range coordinates, and invalid commands), and honest text-only fallback detection when an endpoint rejects `image_url`.
+  - Added `tests/test_compatibility/AiKeymapTests.cs`.
+
+### Known Limitations
+- **Video playback inside TinyDroid v0.11.5:** Built-in codecs support only H.264/H.265 video (no VP9, AV1, VP8, xHE-AAC, MKV/WebM in `MediaPlayer`, hardware decode, or Widevine DRM). Prime Video, YouTube, and many browser streams require desktop Windows browsers or FFmpeg-based Android players (VLC/mpv-android) for local non-DRM files.
+- **Older GPUs (e.g., Intel HD Graphics 2000 / OpenGL 3.1):** TinyDroid requires OpenGL 4.3+ / `WGL_ARB_create_context` for hardware GLES 3 offload; otherwise CPU software rendering limits 3D game FPS.
+
 ## [1.0.3] - 2027-01-01 — WAR 1.0.3 — Split Bundles & Store/microG Clarity
 
 Developer: **Paras Tech Industries**

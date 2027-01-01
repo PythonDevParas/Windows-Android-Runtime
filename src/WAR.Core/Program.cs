@@ -281,6 +281,9 @@ internal static class Program
                 return 0;
             }
 
+            case "--fps-boost":
+                return HandleFpsBoostCommand(args, runtimeManager, logger);
+
             case "--diagnostics":
             {
                 ApkMetadata? diagApk = null;
@@ -551,7 +554,7 @@ internal static class Program
                     ShowError(connRes.UserMessage ?? "Failed to connect to Android runtime.");
                     return 1;
                 }
-                appIntegration.LaunchWindowBrander(title, saved?.IconPath, initialWaitSeconds: 30);
+                appIntegration.LaunchWindowBrander(title, saved?.IconPath, initialWaitSeconds: 30, packageName: pkg);
                 var launchRes = await runtimeManager.ActiveRuntime.LaunchApplication(pkg, saved?.LaunchActivity);
                 if (!launchRes.Success)
                 {
@@ -679,6 +682,12 @@ internal static class Program
 
             case "--keymap":
                 return HandleKeymapCommand(args, runtimeManager);
+
+            case "--ai-keymap":
+                return await HandleAiKeymapCommandAsync(args, runtimeManager, logger);
+
+            case "--ai-keymap-config":
+                return HandleAiKeymapConfigCommand(args, logger);
 
             case "--hardware":
                 return HandleHardwareCommand(args, runtimeManager);
@@ -937,6 +946,254 @@ internal static class Program
             default:
                 WriteConsole($"Unknown keymap option '{action}'.");
                 return 2;
+        }
+    }
+
+    private static int HandleAiKeymapConfigCommand(string[] args, Logger logger)
+    {
+        var cfg = AiKeymapManager.LoadConfig(logger);
+        bool changed = false;
+
+        for (int i = 1; i < args.Length; i++)
+        {
+            var flag = args[i].ToLowerInvariant();
+            string? Next() => (i + 1 < args.Length) ? args[++i] : null;
+
+            switch (flag)
+            {
+                case "--reset":
+                    cfg = new AiKeymapConfig();
+                    changed = true;
+                    break;
+
+                case "--endpoint":
+                {
+                    var v = Next();
+                    if (!AiKeymapManager.IsTrustedEndpointUrl(v))
+                    {
+                        WriteConsole("Error: --endpoint must be an HTTPS URL (or http://127.0.0.1 / http://localhost).");
+                        return 2;
+                    }
+                    cfg.Endpoint = v!.Trim();
+                    changed = true;
+                    break;
+                }
+
+                case "--model":
+                {
+                    var v = Next();
+                    if (string.IsNullOrWhiteSpace(v))
+                    {
+                        WriteConsole("Error: --model requires a model name.");
+                        return 2;
+                    }
+                    cfg.Model = v.Trim();
+                    changed = true;
+                    break;
+                }
+
+                case "--key":
+                {
+                    var v = Next();
+                    if (string.IsNullOrWhiteSpace(v))
+                    {
+                        WriteConsole("Error: --key requires an API key.");
+                        return 2;
+                    }
+                    var enc = AiKeymapManager.ProtectApiKey(v.Trim());
+                    if (enc is null)
+                    {
+                        WriteConsole("Error: Windows DPAPI failed to encrypt the API key.");
+                        return 1;
+                    }
+                    cfg.ApiKeyProtectedBase64 = enc;
+                    changed = true;
+                    break;
+                }
+
+                case "--key-stdin":
+                {
+                    var v = Console.In.ReadLine()?.Trim();
+                    if (string.IsNullOrWhiteSpace(v))
+                    {
+                        WriteConsole("Error: No API key received on stdin.");
+                        return 2;
+                    }
+                    var enc = AiKeymapManager.ProtectApiKey(v);
+                    if (enc is null)
+                    {
+                        WriteConsole("Error: Windows DPAPI failed to encrypt the API key.");
+                        return 1;
+                    }
+                    cfg.ApiKeyProtectedBase64 = enc;
+                    changed = true;
+                    break;
+                }
+
+                case "--clear-key":
+                    cfg.ApiKeyProtectedBase64 = string.Empty;
+                    changed = true;
+                    break;
+
+                case "--text-fallback":
+                {
+                    var v = Next()?.ToLowerInvariant();
+                    if (v is not ("on" or "off"))
+                    {
+                        WriteConsole("Error: --text-fallback must be on or off.");
+                        return 2;
+                    }
+                    cfg.AllowTextFallback = v == "on";
+                    changed = true;
+                    break;
+                }
+
+                case "--hotkey":
+                {
+                    var v = Next()?.ToLowerInvariant();
+                    if (v is not ("on" or "off"))
+                    {
+                        WriteConsole("Error: --hotkey must be on or off.");
+                        return 2;
+                    }
+                    cfg.HotkeyEnabled = v == "on";
+                    changed = true;
+                    break;
+                }
+
+                case "--timeout":
+                {
+                    var v = Next();
+                    if (!int.TryParse(v, out var sec) || sec is < 10 or > 120)
+                    {
+                        WriteConsole("Error: --timeout must be 10..120 seconds.");
+                        return 2;
+                    }
+                    cfg.RequestTimeoutSeconds = sec;
+                    changed = true;
+                    break;
+                }
+
+                default:
+                    WriteConsole($"Unknown --ai-keymap-config flag '{flag}'.");
+                    return 2;
+            }
+        }
+
+        if (changed)
+        {
+            AiKeymapManager.SaveConfig(cfg);
+            WriteConsole($"Saved DPAPI-encrypted AI keymap config to {AiKeymapManager.GetConfigPath()}");
+        }
+
+        WriteConsole(JsonSerializer.Serialize(
+            AiKeymapManager.GetRedactedConfigSummary(cfg),
+            new JsonSerializerOptions { WriteIndented = true }));
+        return 0;
+    }
+
+    private static async Task<int> HandleAiKeymapCommandAsync(string[] args, RuntimeManager runtimeManager, Logger logger)
+    {
+        bool fromHotkey = args.Any(a => a.Equals("--from-hotkey", StringComparison.OrdinalIgnoreCase));
+        bool noPopup = args.Any(a => a.Equals("--no-popup", StringComparison.OrdinalIgnoreCase));
+        bool dryRun = args.Any(a => a.Equals("--dry-run", StringComparison.OrdinalIgnoreCase));
+        string? saveScreenshot = null;
+        string? explicitPkg = null;
+
+        for (int i = 1; i < args.Length; i++)
+        {
+            if (args[i].Equals("--save-screenshot", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+            {
+                saveScreenshot = args[++i];
+            }
+            else if (!args[i].StartsWith("--", StringComparison.Ordinal) && explicitPkg is null)
+            {
+                explicitPkg = args[i];
+            }
+        }
+
+        var cfg = AiKeymapManager.LoadConfig(logger);
+        if (fromHotkey && !cfg.HotkeyEnabled) return 0;
+
+        using var singleFlight = new Mutex(initiallyOwned: true, @"Local\WAR.AiKeymap", out bool acquired);
+        if (!acquired)
+        {
+            if (!fromHotkey && !noPopup) WriteConsole("AI keymap setup is already running.");
+            return 0;
+        }
+
+        try
+        {
+            var det = runtimeManager.ActiveRuntime.DetectRuntime();
+            var pkg = AiKeymapManager.ResolveTargetPackageName(explicitPkg, det.DataDirectoryPath);
+            if (string.IsNullOrWhiteSpace(pkg))
+            {
+                const string msg = "Could not determine the active Android game package. Launch a game first or pass 'WAR.exe --ai-keymap <package.name>'.";
+                WriteConsole(msg);
+                if (!noPopup) ShowError(msg);
+                return 1;
+            }
+
+            var saved = AppIntegrationManager.LoadAppRecord(pkg);
+            var appName = saved?.ApplicationName ?? pkg;
+
+            byte[]? shotBytes = null;
+            int w = 1280, h = 720;
+            if (!string.IsNullOrWhiteSpace(saveScreenshot))
+            {
+                var shot = AiKeymapManager.CaptureTinydroidWindowPng();
+                if (!shot.Success)
+                {
+                    var err = shot.ErrorMessage ?? "Screenshot failed.";
+                    WriteConsole(err);
+                    if (!noPopup) ShowError(err);
+                    return 1;
+                }
+                shotBytes = shot.PngBytes;
+                w = shot.Width;
+                h = shot.Height;
+                try { File.WriteAllBytes(saveScreenshot, shotBytes); } catch { }
+            }
+
+            var res = await AiKeymapManager.GenerateAndApplyAsync(
+                pkg,
+                appName,
+                det.DataDirectoryPath,
+                cfg,
+                logger,
+                screenshotPngOverride: shotBytes,
+                screenWidth: w,
+                screenHeight: h,
+                dryRun: dryRun);
+
+            WriteConsole(JsonSerializer.Serialize(new
+            {
+                success = res.Success,
+                package_name = res.PackageName,
+                used_vision = res.UsedVision,
+                used_text_fallback = res.UsedTextFallback,
+                keymap_path = res.KeymapPath,
+                bindings = res.AppliedBindings,
+                message = res.Message
+            }, new JsonSerializerOptions { WriteIndented = true }));
+
+            if (!noPopup)
+            {
+                if (res.Success)
+                {
+                    var kind = res.UsedVision ? "AI Keymap (Vision)" : "AI Keymap (Text Draft)";
+                    MessageBoxW(IntPtr.Zero, res.Message, kind, res.UsedVision ? MbIconInfo : MbIconWarning);
+                }
+                else
+                {
+                    MessageBoxW(IntPtr.Zero, res.Message, "WAR AI Keymap", MbIconError);
+                }
+            }
+            return res.Success ? 0 : 1;
+        }
+        finally
+        {
+            try { singleFlight.ReleaseMutex(); } catch { }
         }
     }
 
@@ -1263,6 +1520,7 @@ internal static class Program
             ["WAR.exe"] = File.Exists(Path.Combine(baseDir, "WAR.exe")),
             ["store.exe"] = File.Exists(Path.Combine(baseDir, "store.exe")),
             ["WAR updater.exe"] = File.Exists(Path.Combine(baseDir, "WAR updater.exe")),
+            ["WAR FPS Booster.exe"] = File.Exists(Path.Combine(baseDir, "WAR FPS Booster.exe")),
             ["WAR-Uninstaller.exe"] = File.Exists(Path.Combine(baseDir, "WAR-Uninstaller.exe")),
             ["war-window.exe"] = File.Exists(Path.Combine(baseDir, "war-window.exe")),
             ["installer/WARInstaller.exe"] = File.Exists(Path.Combine(baseDir, "installer", "WARInstaller.exe")),
@@ -1314,7 +1572,7 @@ internal static class Program
             $"  Components     : {string.Join(", ", tools.Select(kv => $"{kv.Key}={(kv.Value ? "OK" : "MISSING")}"))}",
             $"  Log File       : {logger.LogPath}",
             "",
-            "  Commands: --info | --v | --android | --test | --update | --compat | --acl | --wnr-hw | --help"
+            "  Commands: --info | --v | --android | --test | --update | --fps-boost | --compat | --acl | --wnr-hw | --help"
         };
         WriteConsole(string.Join(Environment.NewLine, lines));
         return 0;
@@ -1382,7 +1640,7 @@ internal static class Program
         if (st.Detected) Pass("Android.engine", $"Found Tinydroid v{st.Version ?? "unknown"} at {st.ExecutablePath}");
         else Fail("Android.engine", "Missing Android.engine\\tinydroid.exe or image\\system\\");
 
-        foreach (var rel in new[] { "store.exe", "WAR updater.exe", "WAR-Uninstaller.exe", "war-window.exe", Path.Combine("installer", "WARInstaller.exe") })
+        foreach (var rel in new[] { "store.exe", "WAR updater.exe", "WAR FPS Booster.exe", "WAR-Uninstaller.exe", "war-window.exe", Path.Combine("installer", "WARInstaller.exe") })
         {
             var full = Path.Combine(baseDir, rel);
             if (File.Exists(full)) Pass(rel, $"{new FileInfo(full).Length} bytes");
@@ -1574,9 +1832,285 @@ internal static class Program
         return 0;
     }
 
+    private static int HandleFpsBoostCommand(string[] args, RuntimeManager runtimeManager, Logger logger)
+    {
+        bool showStatus = false;
+        bool showDiagnose = false;
+        bool turnOn = false;
+        bool turnOff = false;
+        bool highPower = false;
+        bool restorePower = false;
+        bool cleanTemp = false;
+        bool applyLive = false;
+        string? resPreset = null;
+        string? priority = null;
+        bool? rgb565 = null;
+
+        for (int i = 1; i < args.Length; i++)
+        {
+            var flag = args[i].ToLowerInvariant();
+            string? Next() => (i + 1 < args.Length) ? args[++i] : null;
+
+            switch (flag)
+            {
+                case "--status": showStatus = true; break;
+                case "--diagnose": showDiagnose = true; break;
+                case "--on": turnOn = true; break;
+                case "--off": turnOff = true; break;
+                case "--high-power": highPower = true; break;
+                case "--restore-power": restorePower = true; break;
+                case "--clean-temp": cleanTemp = true; break;
+                case "--apply-live": applyLive = true; break;
+                case "--res":
+                {
+                    var v = Next()?.ToLowerInvariant();
+                    if (v is not ("default" or "balanced" or "ultra"))
+                    {
+                        WriteConsole("Error: --res must be default, balanced, or ultra.");
+                        return 2;
+                    }
+                    resPreset = v;
+                    break;
+                }
+                case "--priority":
+                {
+                    var v = Next()?.ToLowerInvariant();
+                    if (v is not ("normal" or "above_normal" or "high"))
+                    {
+                        WriteConsole("Error: --priority must be normal, above_normal, or high.");
+                        return 2;
+                    }
+                    priority = v;
+                    break;
+                }
+                case "--565":
+                {
+                    var v = Next()?.ToLowerInvariant();
+                    if (v is not ("on" or "off"))
+                    {
+                        WriteConsole("Error: --565 must be on or off.");
+                        return 2;
+                    }
+                    rgb565 = v == "on";
+                    break;
+                }
+                default:
+                    WriteConsole($"Unknown --fps-boost flag '{flag}'.");
+                    return 2;
+            }
+        }
+
+        if (turnOn && turnOff)
+        {
+            WriteConsole("Error: Cannot specify both --on and --off.");
+            return 2;
+        }
+        if (highPower && restorePower)
+        {
+            WriteConsole("Error: Cannot specify both --high-power and --restore-power.");
+            return 2;
+        }
+
+        var cfg = runtimeManager.Config;
+        var devCfg = AndroidCompatLayer.LoadDeviceConfig(logger);
+        var gfx = NativeBridge.ProbeGraphics();
+        var host = runtimeManager.QueryHostInfo();
+        var det = runtimeManager.ActiveRuntime.DetectRuntime();
+        bool anyMutation = turnOn || turnOff || highPower || restorePower || cleanTemp || applyLive ||
+                           resPreset is not null || priority is not null || rgb565.HasValue;
+
+        if (!anyMutation && !showStatus)
+        {
+            showDiagnose = true;
+        }
+
+        var actionLines = new List<string>();
+        bool configChanged = false;
+        bool aclChanged = false;
+        int exitCode = 0;
+
+        if (turnOn)
+        {
+            var resDesc = FpsBooster.ApplyBoost(
+                cfg,
+                devCfg,
+                gfx,
+                resolutionPreset: resPreset ?? "balanced",
+                priority: priority ?? "above_normal",
+                enableRgb565: rgb565 ?? false);
+            configChanged = true;
+            aclChanged = true;
+            actionLines.Add($"Applied FPS Boost: GL={cfg.GlMode}, game={cfg.GameMode}, --no-pack={cfg.DisablePack}, FPS cap={cfg.TargetFps}, priority={cfg.ProcessPriority}, rgb565={cfg.Rgb565}.");
+            actionLines.Add($"Resolution: {devCfg.DisplaySize ?? "auto"} ({resDesc}).");
+        }
+        else if (turnOff)
+        {
+            FpsBooster.RestoreDefaults(cfg, devCfg);
+            configChanged = true;
+            aclChanged = true;
+            actionLines.Add("Restored WAR default graphics/resolution/priority settings.");
+        }
+        else
+        {
+            if (resPreset is not null)
+            {
+                var preset = FpsBooster.ResolutionPresets.First(p => p.Name == resPreset);
+                devCfg.DisplaySize = preset.PortraitSize;
+                devCfg.DisplayDpi = preset.Dpi;
+                aclChanged = true;
+                actionLines.Add($"Resolution preset set to '{preset.Name}': {preset.Description}.");
+            }
+            if (priority is not null)
+            {
+                cfg.ProcessPriority = FpsBooster.NormalizePriority(priority);
+                configChanged = true;
+                actionLines.Add($"Process priority set to '{cfg.ProcessPriority}'.");
+            }
+            if (rgb565.HasValue)
+            {
+                cfg.Rgb565 = rgb565.Value;
+                configChanged = true;
+                actionLines.Add($"RGB565 16-bit color set to {(rgb565.Value ? "on" : "off")}.");
+            }
+        }
+
+        if (configChanged)
+        {
+            RuntimeManager.SaveConfig(cfg);
+            logger.Info("FpsBooster", $"Saved config.json (gl={cfg.GlMode}, game={cfg.GameMode}, fps={cfg.TargetFps}, priority={cfg.ProcessPriority}).");
+        }
+        if (aclChanged)
+        {
+            AndroidCompatLayer.SaveDeviceConfig(devCfg);
+            logger.Info("FpsBooster", $"Saved acl_device.json (size={devCfg.DisplaySize ?? "auto"}, dpi={devCfg.DisplayDpi?.ToString() ?? "auto"}).");
+        }
+
+        if (highPower || restorePower)
+        {
+            var (ok, msg) = FpsBooster.SetWindowsPowerPlan(highPerformance: highPower);
+            actionLines.Add(ok ? msg : $"Power plan note: {msg}");
+            if (!ok) exitCode = 1;
+        }
+
+        if (cleanTemp)
+        {
+            var removed = PerformanceEngine.CleanupStaleTempDirs(TimeSpan.FromHours(1), logger);
+            actionLines.Add($"Cleaned {removed} stale WAR temp folder(s).");
+        }
+
+        if (applyLive)
+        {
+            var st = runtimeManager.GetStatus();
+            if (st.IsRunning && st.ProcessId.HasValue)
+            {
+                var (ok, detail) = (FpsBooster.TryApplyPriorityToPid(st.ProcessId.Value, cfg.ProcessPriority, out var d), d);
+                actionLines.Add(detail);
+                if (!ok) exitCode = 1;
+            }
+            else
+            {
+                actionLines.Add("Runtime is not currently running; priority will apply automatically on next launch.");
+            }
+        }
+
+        var bottleneck = FpsBooster.AnalyzeLastFrameBottleneck(det.DataDirectoryPath);
+        var powerPlan = FpsBooster.GetActivePowerPlanLine();
+        var topProcs = FpsBooster.GetTopMemoryProcesses(5);
+
+        if (showStatus)
+        {
+            WriteConsole(JsonSerializer.Serialize(new
+            {
+                actions = actionLines,
+                config = new
+                {
+                    gl_mode = cfg.GlMode,
+                    game_mode = cfg.GameMode,
+                    disable_pack = cfg.DisablePack,
+                    target_fps = cfg.TargetFps,
+                    rgb565 = cfg.Rgb565,
+                    process_priority = cfg.ProcessPriority,
+                    memory_budget_mb = cfg.MemoryBudgetMb,
+                    display_size = devCfg.DisplaySize ?? "auto",
+                    display_dpi = devCfg.DisplayDpi
+                },
+                graphics = new
+                {
+                    renderer = gfx.GlRenderer,
+                    gl_version = $"{gfx.GlMajor}.{gfx.GlMinor}",
+                    supports_gles3_offload = gfx.SupportsGles3Offload,
+                    is_software_gl = gfx.IsSoftwareGl,
+                    vulkan_available = gfx.VulkanAvailable
+                },
+                host = new
+                {
+                    total_ram_mb = Math.Round(host.TotalRamMb, 1),
+                    available_ram_mb = Math.Round(host.AvailableRamMb, 1),
+                    logical_cpus = host.LogicalCpuCount,
+                    power_plan = powerPlan
+                },
+                last_frame_bottleneck = bottleneck,
+                top_memory_processes = topProcs,
+                resolution_presets = FpsBooster.ResolutionPresets.Select(p => new
+                {
+                    name = p.Name,
+                    portrait_size = p.PortraitSize ?? "auto",
+                    dpi = p.Dpi,
+                    description = p.Description
+                }).ToArray()
+            }, new JsonSerializerOptions { WriteIndented = true }));
+            return exitCode;
+        }
+
+        if (showDiagnose)
+        {
+            var lines = new List<string>
+            {
+                $"WAR FPS Booster Diagnostic (v{DiagnosticsEngine.WarVersion})",
+                $"GPU       : {gfx.GlRenderer} (GL {gfx.GlMajor}.{gfx.GlMinor}, GLES3 offload={gfx.SupportsGles3Offload})",
+                $"Mode      : gl={cfg.GlMode}, game={cfg.GameMode}, no-pack={cfg.DisablePack}, fps={cfg.TargetFps?.ToString() ?? "auto"}, priority={cfg.ProcessPriority}",
+                $"Display   : {devCfg.DisplaySize ?? "auto"} @ {devCfg.DisplayDpi?.ToString() ?? "auto"} dpi | rgb565={cfg.Rgb565}",
+                $"RAM       : {host.AvailableRamMb:0} MB free / {host.TotalRamMb:0} MB total",
+                $"Power     : {powerPlan}",
+                ""
+            };
+            if (bottleneck.Found)
+            {
+                lines.Add($"Last Log  : {bottleneck.Fps:0.0} FPS ({bottleneck.FrameMs:0.0} ms/frame) | ARM {bottleneck.ArmMs:0.0} ms, OpenGL {bottleneck.OpenGlMs:0.0} ms, draw {bottleneck.DrawingMs:0.0} ms, copy {bottleneck.CopyMs:0.0} ms");
+                lines.Add($"Bottleneck: {bottleneck.PrimaryBottleneck}");
+                foreach (var s in bottleneck.Suggestions) lines.Add($"- {s}");
+            }
+            else
+            {
+                lines.Add($"Bottleneck: {bottleneck.PrimaryBottleneck}");
+            }
+            if (topProcs.Count > 0)
+            {
+                lines.Add("");
+                lines.Add("Top RAM processes:");
+                foreach (var p in topProcs)
+                    lines.Add($"- {p.Name} (PID {p.Pid}): {p.WorkingSetMb:0.0} MB");
+            }
+            if (actionLines.Count > 0)
+            {
+                lines.Add("");
+                lines.AddRange(actionLines);
+            }
+            WriteConsole(string.Join(Environment.NewLine, lines));
+            return exitCode;
+        }
+
+        if (actionLines.Count > 0)
+        {
+            actionLines.Add("Restart any running Android app/runtime for display, GL, and --no-pack changes to take effect.");
+            WriteConsole(string.Join(Environment.NewLine, actionLines));
+        }
+        return exitCode;
+    }
+
     private static string GetHelpText() =>
         """
-        Win-Android Runtime (WAR) 1.0.3 - Paras Tech Industries
+        Win-Android Runtime (WAR) 1.0.4 - Paras Tech Industries
 
         Usage:
           WAR.exe <file.apk|file.xapk|file.apks|file.apkm> [--no-launch] [--headless]
@@ -1598,6 +2132,7 @@ internal static class Program
           WAR.exe --compat [<file.apk|file.xapk|file.apks|file.apkm>]
           WAR.exe --profile [ultra_lightweight|balanced|compatibility]
           WAR.exe --perf
+          WAR.exe --fps-boost [--diagnose | --status | --on | --off] [--res default|balanced|ultra] [--priority normal|above_normal|high] [--565 on|off] [--high-power | --restore-power] [--clean-temp] [--apply-live]
           WAR.exe --diagnostics [<file.apk|file.xapk|file.apks|file.apkm>]
           WAR.exe --aurora [--headless] [--no-launch]
           WAR.exe --aurora-status [--offline]
@@ -1606,6 +2141,8 @@ internal static class Program
           WAR.exe --registry
           WAR.exe --sync-shortcuts
           WAR.exe --keymap <package.name> [--preset minecraft|wasd|shooter | --show | --clear | --off | --tap | --swipe | --stick | --key]
+          WAR.exe --ai-keymap [<package.name>] [--dry-run] [--no-popup] [--save-screenshot <file.png>]
+          WAR.exe --ai-keymap-config [--endpoint <https-url>] [--model <name>] [--key-stdin | --key <key> | --clear-key] [--text-fallback on|off] [--hotkey on|off] [--timeout <10..120>] [--reset]
           WAR.exe --hardware [--preset performance|balanced] [--budget <MB|auto>] [--gl auto|gpu|cpu] [--game auto|on|off] [--share <dir|none>] [--size <WxH|auto>] [--fps <N|auto>] [--565 on|off] [--net on|off] [--no-pack on|off]
           WAR.exe --register [--default --consent]
           WAR.exe --repair
