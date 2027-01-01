@@ -489,6 +489,16 @@ internal static class Program
                     return 2;
                 }
                 var pkg = args[1];
+                if (AppRegistry.IsHiddenBackgroundPackage(pkg))
+                {
+                    var hiddenMsg =
+                        $"Package '{pkg}' is a hidden background compatibility component and has no launcher entry.\n\n" +
+                        "Aurora Store (store.exe / 'WAR.exe --aurora') is WAR's only built-in visible app store. " +
+                        "Note: TinyDroid v0.11.5 cannot run microG (GmsCore/FakeStore) because it lacks signature spoofing, Binder IPC, and /system/priv-app support.";
+                    logger.Warn("Program", hiddenMsg);
+                    ShowInfo(hiddenMsg);
+                    return 2;
+                }
                 var runtimeDet = runtimeManager.ActiveRuntime.DetectRuntime();
                 if (!runtimeDet.Found)
                 {
@@ -1252,6 +1262,7 @@ internal static class Program
         {
             ["WAR.exe"] = File.Exists(Path.Combine(baseDir, "WAR.exe")),
             ["store.exe"] = File.Exists(Path.Combine(baseDir, "store.exe")),
+            ["WAR updater.exe"] = File.Exists(Path.Combine(baseDir, "WAR updater.exe")),
             ["WAR-Uninstaller.exe"] = File.Exists(Path.Combine(baseDir, "WAR-Uninstaller.exe")),
             ["war-window.exe"] = File.Exists(Path.Combine(baseDir, "war-window.exe")),
             ["installer/WARInstaller.exe"] = File.Exists(Path.Combine(baseDir, "installer", "WARInstaller.exe")),
@@ -1371,7 +1382,7 @@ internal static class Program
         if (st.Detected) Pass("Android.engine", $"Found Tinydroid v{st.Version ?? "unknown"} at {st.ExecutablePath}");
         else Fail("Android.engine", "Missing Android.engine\\tinydroid.exe or image\\system\\");
 
-        foreach (var rel in new[] { "store.exe", "WAR-Uninstaller.exe", "war-window.exe", Path.Combine("installer", "WARInstaller.exe") })
+        foreach (var rel in new[] { "store.exe", "WAR updater.exe", "WAR-Uninstaller.exe", "war-window.exe", Path.Combine("installer", "WARInstaller.exe") })
         {
             var full = Path.Combine(baseDir, rel);
             if (File.Exists(full)) Pass(rel, $"{new FileInfo(full).Length} bytes");
@@ -1565,7 +1576,7 @@ internal static class Program
 
     private static string GetHelpText() =>
         """
-        Win-Android Runtime (WAR) 1.0.2 - Paras Tech Industries
+        Win-Android Runtime (WAR) 1.0.3 - Paras Tech Industries
 
         Usage:
           WAR.exe <file.apk|file.xapk|file.apks|file.apkm> [--no-launch] [--headless]

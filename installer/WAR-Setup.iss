@@ -11,7 +11,7 @@
 
 #define AppName "Win-Android Runtime (WAR)"
 #define AppShortName "WAR"
-#define AppVersion "1.0.2"
+#define AppVersion "1.0.3"
 #define AppPublisher "Paras Tech Industries"
 #define AppURL "https://github.com/PythonDevParas/Windows-Android-Runtime"
 #define AppExeName "WAR.exe"
@@ -29,9 +29,9 @@ PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=..\dist
-OutputBaseFilename=WAR 1.0.2 installer
-VersionInfoProductName=WAR 1.0.2 installer
-VersionInfoDescription=WAR 1.0.2 installer
+OutputBaseFilename=WAR 1.0.3 installer
+VersionInfoProductName=WAR 1.0.3 installer
+VersionInfoDescription=WAR 1.0.3 installer
 Compression=lzma2/normal
 SolidCompression=yes
 WizardStyle=modern
@@ -58,6 +58,7 @@ Name: "{app}\Android.engine\storage"; Permissions: users-modify
 [Icons]
 Name: "{autoprograms}\WAR Apps\Aurora Store"; Filename: "{app}\store.exe"; WorkingDir: "{app}"; IconFilename: "{app}\store.exe"; Comment: "Open official Aurora Store inside WAR"; Tasks: aurora_shortcut
 Name: "{autoprograms}\WAR Apps\WAR App Uninstaller"; Filename: "{app}\WAR-Uninstaller.exe"; WorkingDir: "{app}"; IconFilename: "{app}\WAR-Uninstaller.exe"; Comment: "View and uninstall Android apps installed via WAR"
+Name: "{autoprograms}\WAR Apps\WAR Updater"; Filename: "{app}\WAR updater.exe"; WorkingDir: "{app}"; IconFilename: "{app}\WAR updater.exe"; Comment: "Check for and install WAR updates (preserves installed apps)"
 
 [Run]
 Filename: "{app}\{#AppExeName}"; Parameters: "--register"; Tasks: register_openwith and not set_default_apk; Flags: runhidden waituntilterminated

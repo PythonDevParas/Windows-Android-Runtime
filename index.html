@@ -92,8 +92,8 @@
     <p class="sub">Official GitHub Pages update endpoint · <strong>Paras Tech Industries</strong></p>
 
     <div class="card">
-      <strong>Update from command line:</strong>
-      <p style="margin: 8px 0 4px;">Run <code>WAR.exe --update</code> to compare your installed version against this endpoint. If a newer version is available, WAR generates <code>%USERPROFILE%\.war.update\update.bat</code>, verifies the SHA-256 checksum, and updates WAR <strong>without deleting your installed Android apps</strong>.</p>
+      <strong>Update easily:</strong>
+      <p style="margin: 8px 0 4px;">Double-click <code>WAR updater.exe</code> (or run <code>WAR.exe --update</code>) to compare your installed version against this endpoint. If a newer version is available, WAR generates <code>%USERPROFILE%\.war.update\update.bat</code>, verifies the SHA-256 checksum, and updates WAR <strong>without deleting your installed Android apps</strong>.</p>
     </div>
 
     <div id="release-list"></div>
@@ -107,8 +107,18 @@
   <script type="application/json" id="war-updates">
   {
     "project": "Win-Android Runtime (WAR)",
-    "latest": "1.0.2",
+    "latest": "1.0.3",
     "releases": [
+      {
+        "version": "1.0.3",
+        "tag": "v1.0.3",
+        "title": "WAR 1.0.3 — Split Bundles & Store/microG Clarity",
+        "released_at": "2027-01-01",
+        "zip_url": "https://github.com/PythonDevParas/Windows-Android-Runtime/releases/download/v1.0.3/WAR-1.0.3-win-x64.zip",
+        "zip_sha256": "37ae619662628c8ed28c3a09d61ef76e4b061fdedd28f74ba0300a7017aaab35",
+        "installer_url": "https://github.com/PythonDevParas/Windows-Android-Runtime/releases/download/v1.0.3/WAR.1.0.3.installer.exe",
+        "notes": "Adds standalone WAR updater.exe (one-click GUI update checker & launcher preserving installed apps), upgrades split APK / .xapk / .apks / .apkm installer (standalone vs split-base detection, base/abi/lang/density classification, manifest.json check, extraction progress, strict incomplete-bundle blocking, temp cleanup, ELF scan across splits, multi-extension associations), keeps Aurora Store as WAR's sole built-in visible store, hides FakeStore/GMS/microG from shortcuts/sync/--launch, and documents TinyDroid v0.11.5 microG limitations honestly."
+      },
       {
         "version": "1.0.2",
         "tag": "v1.0.2",

@@ -32,9 +32,10 @@ public sealed class AuroraManager
     public const string OfficialRepo = "https://gitlab.com/AuroraOSS/AuroraStore";
 
     public const string RuntimeCompatibilityNote =
-        "Aurora Store (minSdk 23, arm64-v8a, no Google Play Services required) is compatible with Tinydroid's Android 11 runtime. " +
-        "Note: Tinydroid v0.11.5 ships a slim image (system/app/home.apk only, without AOSP PackageInstaller.apk), so in-app PackageInstaller " +
-        "prompts depend on Tinydroid's built-in pm. Run 'WAR.exe --sync-apps' after installing apps to register them and create Windows shortcuts.";
+        "Aurora Store (minSdk 23, arm64-v8a, no Google Play Services required) is WAR's sole built-in visible app store and is compatible with TinyDroid's Android 11 runtime. " +
+        "microG (GmsCore / FakeStore) is NOT bundled because TinyDroid v0.11.5 lacks OS-level signature spoofing (FAKE_PACKAGE_SIGNATURE), persistent cross-app Binder IPC, and /system/priv-app support. " +
+        "Note: TinyDroid v0.11.5 ships a slim image (system/app/home.apk only, without AOSP PackageInstaller.apk), so in-app PackageInstaller " +
+        "prompts depend on TinyDroid's built-in pm. Run 'WAR.exe --sync-apps' after installing apps to register them and create Windows shortcuts.";
 
     private readonly RuntimeManager _runtimeManager;
     private readonly APKHandler _apkHandler;

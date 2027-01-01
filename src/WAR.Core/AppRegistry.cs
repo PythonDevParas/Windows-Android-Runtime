@@ -47,6 +47,21 @@ public sealed record RegistrySyncReport(
 public static class AppRegistry
 {
     public const string AuroraStorePackageId = "com.aurora.store";
+    public const string FakeStorePackageId = "com.android.vending";
+    public const string GmsCorePackageId = "com.google.android.gms";
+
+    public static readonly string[] HiddenBackgroundPackages =
+    [
+        FakeStorePackageId,
+        GmsCorePackageId,
+        "com.google.android.gsf",
+        "org.microg.gms"
+    ];
+
+    public static bool IsHiddenBackgroundPackage(string? packageId) =>
+        !string.IsNullOrWhiteSpace(packageId) &&
+        HiddenBackgroundPackages.Contains(packageId, StringComparer.OrdinalIgnoreCase);
+
     public static string GetDatabasePath() =>
         Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -170,7 +185,8 @@ public static class AppRegistry
                 {
                     foreach (var p in pmList.Value)
                     {
-                        if (string.Equals(p.PackageName, "id.tinydroid.home", StringComparison.OrdinalIgnoreCase)) continue;
+                        if (string.Equals(p.PackageName, "id.tinydroid.home", StringComparison.OrdinalIgnoreCase) ||
+                            IsHiddenBackgroundPackage(p.PackageName)) continue;
                         var saved = AppIntegrationManager.LoadAppRecord(p.PackageName);
                         discovered[p.PackageName] = (
                             saved?.ApplicationName ?? p.PackageName,
@@ -199,7 +215,8 @@ public static class AppRegistry
                         var parsed = TryParseTinydroidMetadataFile(txtFile);
                         if (parsed is null) continue;
                         var (pkg, name, act, ver) = parsed.Value;
-                        if (string.Equals(pkg, "id.tinydroid.home", StringComparison.OrdinalIgnoreCase))
+                        if (string.Equals(pkg, "id.tinydroid.home", StringComparison.OrdinalIgnoreCase) ||
+                            IsHiddenBackgroundPackage(pkg))
                             continue;
 
                         var pngPath = ResolveTinydroidIconPng(sysAppsDir, pkg);

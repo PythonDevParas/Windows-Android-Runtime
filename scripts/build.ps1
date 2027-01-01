@@ -109,6 +109,30 @@ if ((Test-Path $WindresExe) -and (Test-Path $StoreIconPath)) {
 if ($StoreResObj) { Remove-Item -LiteralPath $StoreResObj -Force -ErrorAction SilentlyContinue }
 if ($LASTEXITCODE -ne 0) { throw "Failed to compile store.exe" }
 
+Write-Host "==> Building WAR updater.exe (C11 standalone updater launcher)..."
+$UpdaterExeOut = Join-Path $StagingDir "WAR updater.exe"
+$UpdaterIconArgs = @()
+$UpdaterIconPath = Join-Path $RepoRoot "icon\War-icon.ico"
+$UpdaterResObj = $null
+if ((Test-Path $WindresExe) -and (Test-Path $UpdaterIconPath)) {
+    $UpdaterRc = Join-Path $env:TEMP ("war-updater-" + [Guid]::NewGuid().ToString("N") + ".rc")
+    $UpdaterResObj = Join-Path $env:TEMP ("war-updater-" + [Guid]::NewGuid().ToString("N") + ".o")
+    Set-Content -LiteralPath $UpdaterRc -Value ("1 ICON `"" + ($UpdaterIconPath -replace '\\', '/') + "`"") -Encoding ASCII
+    & $WindresExe $UpdaterRc -O coff -o $UpdaterResObj
+    if ($LASTEXITCODE -eq 0 -and (Test-Path $UpdaterResObj)) {
+        $UpdaterIconArgs = @($UpdaterResObj)
+    }
+    Remove-Item -LiteralPath $UpdaterRc -Force -ErrorAction SilentlyContinue
+}
+& $GccExe -std=c11 -O2 -Wall -Wextra -mwindows -municode `
+    -DUNICODE -D_UNICODE `
+    (Join-Path $NativeCDir "war_updater.c") `
+    @UpdaterIconArgs `
+    -o $UpdaterExeOut `
+    -luser32 -lkernel32 -lshell32
+if ($UpdaterResObj) { Remove-Item -LiteralPath $UpdaterResObj -Force -ErrorAction SilentlyContinue }
+if ($LASTEXITCODE -ne 0) { throw "Failed to compile WAR updater.exe" }
+
 # 2. Build C++20 native runtime bridge & ADB client DLL (fully static MinGW runtime)
 Write-Host "==> Building WAR.Native.dll (C++20)..."
 $NativeCppDir = Join-Path $RepoRoot "src\WAR.Native"
@@ -135,7 +159,7 @@ if (-not $FrameworkDependent) {
     Write-Host "    Mode: Portable self-contained .NET 8 (no external .NET install required)"
     # Clean stale files from earlier framework-dependent builds before staging self-contained runtime.
     if (Test-Path $StagingDir) {
-        Get-ChildItem -Path $StagingDir -Exclude "WAR.Native.C.dll", "WAR.Native.dll", "war-window.exe", "store.exe", "installer", "scripts", "runtime", "storage", "Android.engine" |
+        Get-ChildItem -Path $StagingDir -Exclude "WAR.Native.C.dll", "WAR.Native.dll", "war-window.exe", "store.exe", "WAR updater.exe", "installer", "scripts", "runtime", "storage", "Android.engine" |
             Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
@@ -309,4 +333,7 @@ if ($BuildInstaller) {
 Write-Host "==> Build complete: $StagingDir"
 if (-not (Test-Path $StoreExeOut)) {
     throw "Build verification failed: store.exe is missing from '$StagingDir'."
+}
+if (-not (Test-Path $UpdaterExeOut)) {
+    throw "Build verification failed: WAR updater.exe is missing from '$StagingDir'."
 }

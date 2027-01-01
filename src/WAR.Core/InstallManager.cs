@@ -403,22 +403,31 @@ public sealed class InstallManager
                 _logger.Info("InstallManager", $"Copied {copied}/{prepared.ObbFiles.Count} OBB file(s) for '{apk.PackageName}'.");
             }
 
+            bool isHiddenPackage = AppRegistry.IsHiddenBackgroundPackage(apk.PackageName);
             SavedAppRecord? savedRecord = null;
-            if (_appIntegration is not null)
+            if (isHiddenPackage)
             {
-                var warExe = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "WAR.exe");
-                savedRecord = _appIntegration.SaveAppAndCreateShortcut(
-                    apk with { LaunchActivity = resolvedActivity },
-                    warExe);
+                _logger.Info("InstallManager",
+                    $"Skipping Desktop/Start Menu shortcuts and app registry entry for hidden background package '{apk.PackageName}'.");
             }
-            AppRegistry.UpsertFromInstall(
-                apk,
-                savedRecord?.IconPath,
-                resolvedActivity,
-                prepared.IsBundle ? "local_bundle" : "local_apk");
+            else
+            {
+                if (_appIntegration is not null)
+                {
+                    var warExe = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "WAR.exe");
+                    savedRecord = _appIntegration.SaveAppAndCreateShortcut(
+                        apk with { LaunchActivity = resolvedActivity },
+                        warExe);
+                }
+                AppRegistry.UpsertFromInstall(
+                    apk,
+                    savedRecord?.IconPath,
+                    resolvedActivity,
+                    prepared.IsBundle ? "local_bundle" : "local_apk");
+            }
 
             // 8. Launch in branded app window (real live runtime window with app title & icon).
-            if (autoLaunch)
+            if (autoLaunch && !isHiddenPackage)
             {
                 await reportStatus(new IpcStatusMessage
                 {
@@ -458,7 +467,9 @@ public sealed class InstallManager
                 AppName = apk.ApplicationName,
                 Status = "completed",
                 Progress = 100,
-                Message = autoLaunch ? $"{apk.ApplicationName} is running." : $"{apk.ApplicationName} installed.",
+                Message = isHiddenPackage
+                    ? $"{apk.ApplicationName} installed (hidden background package; no shortcut created)."
+                    : (autoLaunch ? $"{apk.ApplicationName} is running." : $"{apk.ApplicationName} installed."),
                 Warning = warningBanner,
                 CompatStatus = compatReport.Status,
                 CanCancel = false

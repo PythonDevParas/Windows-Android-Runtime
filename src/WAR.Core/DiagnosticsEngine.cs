@@ -30,8 +30,8 @@ public sealed record DiagnosticReportPayload(
 /// </summary>
 public static class DiagnosticsEngine
 {
-    public const string WarVersion = "1.0.2";
-    public const string ReleaseTitle = "WAR 1.0.2 — Compatibility, WAR-ACL, WNR & Auto-Updater";
+    public const string WarVersion = "1.0.3";
+    public const string ReleaseTitle = "WAR 1.0.3 — Split Bundles & Store/microG Clarity";
 
     private static readonly Regex[] SecretPatterns =
     [
@@ -124,6 +124,8 @@ public static class DiagnosticsEngine
         sb.AppendLine($"  Android API:   API {p.Compatibility.AndroidApi.RuntimeApiLevel} (Android {p.Compatibility.AndroidApi.AndroidRelease}, {p.Compatibility.AndroidApi.BuildType}/{p.Compatibility.AndroidApi.BuildTags})");
         sb.AppendLine($"  ABIs:          {p.Compatibility.AndroidApi.CpuAbiList}");
         sb.AppendLine($"  Google Svcs:   GMS={p.Compatibility.GoogleServices.RuntimeHasPlayServices}, PlayStore={p.Compatibility.GoogleServices.RuntimeHasPlayStore}");
+        if (!string.IsNullOrWhiteSpace(p.Compatibility.GoogleServices.MicrogSupportNote))
+            sb.AppendLine($"  microG:        {p.Compatibility.GoogleServices.MicrogSupportNote}");
         sb.AppendLine($"  PackageInst:   {p.Compatibility.AndroidApi.HasPackageInstallerApk}");
         sb.AppendLine();
         sb.AppendLine("[WAR-ACL (Android OS Compatibility Layer)]");

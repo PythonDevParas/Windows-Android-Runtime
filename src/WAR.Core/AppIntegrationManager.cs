@@ -41,6 +41,13 @@ public sealed class AppIntegrationManager
 
     public SavedAppRecord SaveAppAndCreateShortcut(ApkMetadata apk, string warExePath, string? launchArgsOverride = null)
     {
+        // Keep hidden background compatibility packages (FakeStore / microG / GMS) free of launcher icons and shortcuts.
+        if (AppRegistry.IsHiddenBackgroundPackage(apk.PackageName))
+        {
+            _logger.Info("AppIntegration", $"Skipping shortcuts for hidden background package '{apk.PackageName}'.");
+            return new SavedAppRecord(apk.PackageName, apk.ApplicationName, apk.LaunchActivity, null, null, null);
+        }
+
         var appDir = GetAppDirectory(apk.PackageName);
         Directory.CreateDirectory(appDir);
 
@@ -85,6 +92,9 @@ public sealed class AppIntegrationManager
         bool createDesktopShortcut = true,
         string? launchArgsOverride = null)
     {
+        if (AppRegistry.IsHiddenBackgroundPackage(record.PackageName))
+            return record;
+
         var desktopPath = record.ShortcutPath;
         var startMenuPath = record.StartMenuShortcutPath;
         bool changed = false;
@@ -172,7 +182,8 @@ public sealed class AppIntegrationManager
                 var metaFile = Path.Combine(dir, "app.json");
                 if (!File.Exists(metaFile)) continue;
                 var record = JsonSerializer.Deserialize<SavedAppRecord>(File.ReadAllText(metaFile));
-                if (record is null || string.IsNullOrWhiteSpace(record.PackageName)) continue;
+                if (record is null || string.IsNullOrWhiteSpace(record.PackageName) ||
+                    AppRegistry.IsHiddenBackgroundPackage(record.PackageName)) continue;
 
                 var hadShortcut = !string.IsNullOrWhiteSpace(record.StartMenuShortcutPath) &&
                                   File.Exists(record.StartMenuShortcutPath);

@@ -2,6 +2,25 @@
 
 All notable changes to Win-Android Runtime (WAR) are documented in this file.
 
+## [1.0.3] - 2027-01-01 — WAR 1.0.3 — Split Bundles & Store/microG Clarity
+
+Developer: **Paras Tech Industries**
+
+### Added & Improved
+- **Standalone `WAR updater.exe`:** Lightweight native C11 Win32 launcher (no background residency, no extra runtime) that checks the GitHub Pages update endpoint via `WAR.exe --update --check`, displays available updates in a native Windows dialog, and runs `WAR.exe --update --apply` (generating and launching `%USERPROFILE%\.war.update\update.bat` while preserving installed Android apps) before exiting cleanly so no files are locked. Added to `dist\WAR\` and the Start Menu (`WAR Apps\WAR Updater`).
+- **Upgraded Split APK / XAPK / APKS Installer:**
+  - Detects standalone APKs vs. split-base APKs vs. orphan split parts (`base.apk` redirect / clear missing-`base.apk` error).
+  - Classifies `base`, `architecture`, `language`, `density`, and `feature/asset` splits for both APKPure `.xapk` (including `manifest.json` cross-check) and bundletool `.apks` layouts.
+  - Emits real extraction byte progress (`Extracting split bundle (XX%)`) inside `WAR installer` (heading updated to `Checking package`, window title remains `WAR installer`) and guarantees temp-directory cleanup on success, error, or cancellation.
+  - Strictly blocks incomplete split bundles (`MISSING_NATIVE_SPLIT` / `INCOMPLETE_SPLIT_BUNDLE`) listing every missing split type or file before starting the runtime.
+  - Extends ARM64 ELF dependency inspection across all selected split APKs and maps `INSTALL_FAILED_MISSING_SPLIT`.
+  - Enriches `WAR.exe --inspect` output with `is_standalone`, `is_split_base`, `is_incomplete`, `split_summary`, `split_parts`, and `missing_required_splits`.
+- **Multi-extension Windows file associations:** `WAR.exe --register`, `--repair`, and `--unregister` (plus `register_apk.ps1` / `unregister_apk.ps1` and setup task descriptions) now handle `.apk`, `.xapk`, `.apks`, and `.apkm`.
+- **Hidden background compatibility packages & Aurora Store clarity (Option A):**
+  - Keeps **Aurora Store** (`store.exe` / `com.aurora.store`) as WAR's sole built-in visible app store.
+  - Excludes `com.android.vending` (FakeStore), `com.google.android.gms`, `com.google.android.gsf`, and `org.microg.gms` from Desktop/Start Menu shortcuts, `AppRegistry` sync, and `--launch` while keeping `WAR-Uninstaller.exe` able to remove manually installed copies.
+  - Documents honestly in `CompatibilityEngine`, `DiagnosticsEngine`, and `AuroraManager` why TinyDroid v0.11.5 cannot run microG (`FAKE_PACKAGE_SIGNATURE`, persistent cross-app Binder IPC, and `/system/priv-app`).
+
 ## [1.0.2] - 2026-12-31 — WAR 1.0.2 — Compatibility, WAR-ACL, WNR & Auto-Updater
 
 Developer: **Paras Tech Industries**

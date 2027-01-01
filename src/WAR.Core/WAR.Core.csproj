@@ -11,7 +11,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>..\..\icon\War-icon.ico</ApplicationIcon>
-    <Version>1.0.2</Version>
+    <Version>1.0.3</Version>
     <Company>Paras Tech Industries</Company>
     <Product>Win-Android Runtime (WAR)</Product>
     <Description>Lightweight Windows APK installer and local Android runtime orchestrator.</Description>

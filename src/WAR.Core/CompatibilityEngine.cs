@@ -47,7 +47,8 @@ public sealed record GoogleServicesReport(
     bool AppUsesGoogleServices,
     bool AppUsesPlayIntegrity,
     IReadOnlyList<string> DetectedDependencies,
-    string Summary);
+    string Summary,
+    string? MicrogSupportNote = null);
 
 public sealed record AntiCheatNotice(
     bool Detected,
@@ -79,6 +80,11 @@ public sealed record CompatibilityReport(
 /// </summary>
 public static class CompatibilityEngine
 {
+    public const string TinydroidMicrogLimitationNote =
+        "microG (GmsCore / FakeStore) cannot run on TinyDroid v0.11.5: TinyDroid lacks OS-level signature spoofing " +
+        "(FAKE_PACKAGE_SIGNATURE), persistent cross-app Binder IPC (single-app/single-process runtime), and " +
+        "/system/priv-app support. Aurora Store (store.exe) is WAR's sole built-in visible app store.";
+
     private const int EmAarch64 = 183;
     private const ulong DtNull = 0;
     private const ulong DtNeeded = 1;
@@ -279,14 +285,20 @@ public static class CompatibilityEngine
             }
         }
 
-        // Google Services (Module E).
+        // Google Services & microG compatibility transparency (Module E).
+        if (AppRegistry.IsHiddenBackgroundPackage(apk.PackageName))
+        {
+            warnings.Add(
+                $"'{apk.PackageName}' is treated as a hidden background component (no Desktop/Start Menu shortcut will be created). " +
+                TinydroidMicrogLimitationNote);
+        }
         if (gms.AppUsesPlayIntegrity)
         {
             warnings.Add("App references Google Play Integrity / SafetyNet (or libpairipcore.so). WAR does NOT spoof Play Integrity or device certification; the app may refuse to run.");
         }
         else if (gms.AppUsesGoogleServices && !gms.RuntimeHasPlayServices)
         {
-            warnings.Add("App references Google Play Services / Play Store, which are not installed in Tinydroid. Online login, push notifications, or in-app billing may fail.");
+            warnings.Add("App references Google Play Services / Play Store, which are not installed in Tinydroid. microG (GmsCore/FakeStore) cannot supply Play Services on TinyDroid v0.11.5 (no FAKE_PACKAGE_SIGNATURE, Binder IPC, or /system/priv-app). Online login, push notifications, or in-app billing may fail.");
         }
 
         // Anti-cheat transparency (Section 3).
@@ -662,7 +674,8 @@ public static class CompatibilityEngine
             appUsesGms,
             appUsesIntegrity,
             deps.Distinct(StringComparer.Ordinal).Take(20).ToArray(),
-            summary);
+            summary,
+            TinydroidMicrogLimitationNote);
     }
 
     public static RuntimeLogAudit AnalyzeRuntimeLog(string? dataDirectoryPath, int maxTailLines = 1500)

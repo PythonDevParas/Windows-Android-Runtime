@@ -173,7 +173,33 @@ internal static class CompatibilityEngineTests
             TestRunner.AssertTrue(File.Exists(diag.JsonPath) && File.Exists(diag.TextPath), "JSON and TXT diagnostic reports created");
             var txt = File.ReadAllText(diag.TextPath);
             TestRunner.AssertTrue(txt.Contains($"v{DiagnosticsEngine.WarVersion}") && txt.Contains("process_vm_writev") && txt.Contains("[Graphics]"), "Diagnostic text report contains version, syscalls, graphics");
+            TestRunner.AssertTrue(txt.Contains("microG:") && txt.Contains("FAKE_PACKAGE_SIGNATURE"), "Diagnostic report explains TinyDroid microG limitation");
             Console.WriteLine("  OK: DiagnosticsEngine JSON+TXT report generation and secret redaction");
+
+            // 7. Hidden background packages (FakeStore / microG / GMS) stay out of shortcuts & Aurora remains sole visible store
+            TestRunner.AssertTrue(AppRegistry.IsHiddenBackgroundPackage("com.android.vending"), "FakeStore hidden");
+            TestRunner.AssertTrue(AppRegistry.IsHiddenBackgroundPackage("com.google.android.gms"), "GmsCore hidden");
+            TestRunner.AssertTrue(AppRegistry.IsHiddenBackgroundPackage("com.google.android.gsf"), "GSF hidden");
+            TestRunner.AssertTrue(AppRegistry.IsHiddenBackgroundPackage("org.microg.gms"), "org.microg.gms hidden");
+            TestRunner.AssertTrue(!AppRegistry.IsHiddenBackgroundPackage("com.aurora.store"), "Aurora Store remains visible");
+            TestRunner.AssertTrue(!AppRegistry.IsHiddenBackgroundPackage("org.example.clean"), "Normal apps remain visible");
+
+            var integration = new AppIntegrationManager(logger);
+            var fakeStoreApk = cleanApk with { PackageName = "com.android.vending", ApplicationName = "FakeStore" };
+            var fakeStoreRec = integration.SaveAppAndCreateShortcut(fakeStoreApk, Path.Combine(tempDir, "WAR.exe"));
+            TestRunner.AssertTrue(fakeStoreRec.ShortcutPath is null && fakeStoreRec.StartMenuShortcutPath is null,
+                "FakeStore creates no Desktop or Start Menu shortcut");
+
+            var fakeStoreReport = CompatibilityEngine.EvaluatePackage(adapter, hostOk, fakeStoreApk, cleanGfx, inspectElfDependencies: false);
+            TestRunner.AssertTrue(fakeStoreReport.GoogleServices.MicrogSupportNote is not null &&
+                                  fakeStoreReport.GoogleServices.MicrogSupportNote.Contains("FAKE_PACKAGE_SIGNATURE", StringComparison.Ordinal) &&
+                                  fakeStoreReport.GoogleServices.MicrogSupportNote.Contains("Binder", StringComparison.OrdinalIgnoreCase) &&
+                                  fakeStoreReport.GoogleServices.MicrogSupportNote.Contains("priv-app", StringComparison.OrdinalIgnoreCase) &&
+                                  fakeStoreReport.GoogleServices.MicrogSupportNote.Contains("Aurora Store", StringComparison.Ordinal),
+                "GoogleServicesReport documents exact TinyDroid microG limitation and Aurora Store");
+            TestRunner.AssertTrue(fakeStoreReport.Warnings.Any(w => w.Contains("hidden background component", StringComparison.OrdinalIgnoreCase)),
+                "EvaluatePackage warns clearly when inspecting FakeStore/GmsCore");
+            Console.WriteLine("  OK: Hidden FakeStore/GmsCore handling and microG limitation diagnostics");
         }
         finally
         {
