@@ -11,7 +11,7 @@
 
 #define AppName "Win-Android Runtime (WAR)"
 #define AppShortName "WAR"
-#define AppVersion "1.0.5"
+#define AppVersion "1.0.6"
 #define AppPublisher "Paras Tech Industries"
 #define AppURL "https://github.com/PythonDevParas/Windows-Android-Runtime"
 #define AppExeName "WAR.exe"
@@ -29,9 +29,9 @@ PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=..\dist
-OutputBaseFilename=WAR 1.0.5 installer
-VersionInfoProductName=WAR 1.0.5 installer
-VersionInfoDescription=WAR 1.0.5 installer
+OutputBaseFilename=WAR 1.0.6 installer
+VersionInfoProductName=WAR 1.0.6 installer
+VersionInfoDescription=WAR 1.0.6 installer
 Compression=lzma2/normal
 SolidCompression=yes
 WizardStyle=modern

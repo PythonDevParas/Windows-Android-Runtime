@@ -279,10 +279,13 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nSho
         return 0;
     }
 
-    const wchar_t* app_title = argv[1];
-    const wchar_t* icon_path = (argc >= 3 && argv[2][0] != L'\0') ? argv[2] : NULL;
-    DWORD initial_wait_ms = (argc >= 4) ? (DWORD)(_wtoi(argv[3]) * 1000) : 25000;
-    const wchar_t* package_name = (argc >= 5 && argv[4][0] != L'\0') ? argv[4] : NULL;
+    int hotkey_only = (wcscmp(argv[1], L"--hotkey-only") == 0);
+    const wchar_t* app_title = hotkey_only ? NULL : argv[1];
+    const wchar_t* icon_path = (!hotkey_only && argc >= 3 && argv[2][0] != L'\0') ? argv[2] : NULL;
+    DWORD initial_wait_ms = hotkey_only
+        ? ((argc >= 3) ? (DWORD)(_wtoi(argv[2]) * 1000) : 25000)
+        : ((argc >= 4) ? (DWORD)(_wtoi(argv[3]) * 1000) : 25000);
+    const wchar_t* package_name = (!hotkey_only && argc >= 5 && argv[4][0] != L'\0') ? argv[4] : NULL;
     if (initial_wait_ms < 3000) initial_wait_ms = 25000;
 
     /* Never steal CPU from the game or Windows DWM. */
@@ -295,16 +298,18 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nSho
 
     HICON icon_big = NULL;
     HICON icon_small = NULL;
-    if (icon_path) {
-        int cx_big = GetSystemMetrics(SM_CXICON);
-        int cy_big = GetSystemMetrics(SM_CYICON);
-        int cx_sm = GetSystemMetrics(SM_CXSMICON);
-        int cy_sm = GetSystemMetrics(SM_CYSMICON);
-        icon_big = (HICON)LoadImageW(NULL, icon_path, IMAGE_ICON, cx_big, cy_big, LR_LOADFROMFILE);
-        icon_small = (HICON)LoadImageW(NULL, icon_path, IMAGE_ICON, cx_sm, cy_sm, LR_LOADFROMFILE);
-    }
-    if (!icon_big || !icon_small) {
-        load_fallback_war_icons(&icon_big, &icon_small);
+    if (!hotkey_only) {
+        if (icon_path) {
+            int cx_big = GetSystemMetrics(SM_CXICON);
+            int cy_big = GetSystemMetrics(SM_CYICON);
+            int cx_sm = GetSystemMetrics(SM_CXSMICON);
+            int cy_sm = GetSystemMetrics(SM_CYSMICON);
+            icon_big = (HICON)LoadImageW(NULL, icon_path, IMAGE_ICON, cx_big, cy_big, LR_LOADFROMFILE);
+            icon_small = (HICON)LoadImageW(NULL, icon_path, IMAGE_ICON, cx_sm, cy_sm, LR_LOADFROMFILE);
+        }
+        if (!icon_big || !icon_small) {
+            load_fallback_war_icons(&icon_big, &icon_small);
+        }
     }
 
     ULONGLONG start_tick = GetTickCount64();
@@ -333,22 +338,24 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nSho
             seen_once = 1;
             GetWindowThreadProcessId(hwnd, &owner_pid);
 
-            if (!brought_to_front || is_new_window) {
-                /* Only restore/focus on initial launch so user can minimize freely afterward. */
-                if (!brought_to_front) {
-                    ShowWindow(hwnd, SW_RESTORE);
-                    BringWindowToTop(hwnd);
-                    SetForegroundWindow(hwnd);
-                    brought_to_front = 1;
+            if (!hotkey_only) {
+                if (!brought_to_front || is_new_window) {
+                    /* Only restore/focus on initial launch so user can minimize freely afterward. */
+                    if (!brought_to_front) {
+                        ShowWindow(hwnd, SW_RESTORE);
+                        BringWindowToTop(hwnd);
+                        SetForegroundWindow(hwnd);
+                        brought_to_front = 1;
+                    }
+                    send_icon_safe(hwnd, ICON_BIG, icon_big);
+                    send_icon_safe(hwnd, ICON_SMALL, icon_small);
                 }
-                send_icon_safe(hwnd, ICON_BIG, icon_big);
-                send_icon_safe(hwnd, ICON_SMALL, icon_small);
-            }
 
-            HICON reapply_big = (!is_new_window && !window_has_icon(hwnd, ICON_BIG)) ? icon_big : NULL;
-            HICON reapply_sm = (!is_new_window && !window_has_icon(hwnd, ICON_SMALL)) ? icon_small : NULL;
-            apply_branding(hwnd, app_title, reapply_big, reapply_sm);
-            update_bottom_bar_clip(hwnd, &rgn_state);
+                HICON reapply_big = (!is_new_window && !window_has_icon(hwnd, ICON_BIG)) ? icon_big : NULL;
+                HICON reapply_sm = (!is_new_window && !window_has_icon(hwnd, ICON_SMALL)) ? icon_small : NULL;
+                apply_branding(hwnd, app_title, reapply_big, reapply_sm);
+                update_bottom_bar_clip(hwnd, &rgn_state);
+            }
 
             /* F1 AI keymap shortcut: active ONLY when the Tinydroid game window is focused. */
             if (GetForegroundWindow() == hwnd) {

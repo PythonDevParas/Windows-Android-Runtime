@@ -5,14 +5,14 @@ Windows Registry Editor Version 5.00
 ; (no administrator privileges required).
 ;
 ; If you move WAR to a different folder (for example %LOCALAPPDATA%\Programs\WAR\WAR.exe),
-; update every WAR.exe path below before importing (keep double backslashes \\).
+; update every WAR.exe and icon\APK.ico path below before importing (keep double backslashes \\).
 
 [HKEY_CURRENT_USER\Software\Classes\WAR.APK]
 @="Android Application Package"
 "FriendlyTypeName"="Android Application Package (WAR)"
 
 [HKEY_CURRENT_USER\Software\Classes\WAR.APK\DefaultIcon]
-@="\"H:\\Win-android Runtime (WAR)\\dist\\WAR\\WAR.exe\",0"
+@="\"H:\\Win-android Runtime (WAR)\\dist\\WAR\\icon\\APK.ico\",0"
 
 [HKEY_CURRENT_USER\Software\Classes\WAR.APK\shell\open]
 "FriendlyAppName"="Win-Android Runtime (WAR)"
@@ -25,7 +25,7 @@ Windows Registry Editor Version 5.00
 "FriendlyTypeName"="Android XAPK Bundle (WAR)"
 
 [HKEY_CURRENT_USER\Software\Classes\WAR.XAPK\DefaultIcon]
-@="\"H:\\Win-android Runtime (WAR)\\dist\\WAR\\WAR.exe\",0"
+@="\"H:\\Win-android Runtime (WAR)\\dist\\WAR\\icon\\APK.ico\",0"
 
 [HKEY_CURRENT_USER\Software\Classes\WAR.XAPK\shell\open]
 "FriendlyAppName"="Win-Android Runtime (WAR)"
@@ -38,7 +38,7 @@ Windows Registry Editor Version 5.00
 "FriendlyTypeName"="Android Split APK Set (WAR)"
 
 [HKEY_CURRENT_USER\Software\Classes\WAR.APKS\DefaultIcon]
-@="\"H:\\Win-android Runtime (WAR)\\dist\\WAR\\WAR.exe\",0"
+@="\"H:\\Win-android Runtime (WAR)\\dist\\WAR\\icon\\APK.ico\",0"
 
 [HKEY_CURRENT_USER\Software\Classes\WAR.APKS\shell\open]
 "FriendlyAppName"="Win-Android Runtime (WAR)"
@@ -51,7 +51,7 @@ Windows Registry Editor Version 5.00
 "FriendlyTypeName"="Android Split APK Bundle (WAR)"
 
 [HKEY_CURRENT_USER\Software\Classes\WAR.APKM\DefaultIcon]
-@="\"H:\\Win-android Runtime (WAR)\\dist\\WAR\\WAR.exe\",0"
+@="\"H:\\Win-android Runtime (WAR)\\dist\\WAR\\icon\\APK.ico\",0"
 
 [HKEY_CURRENT_USER\Software\Classes\WAR.APKM\shell\open]
 "FriendlyAppName"="Win-Android Runtime (WAR)"

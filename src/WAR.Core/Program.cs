@@ -933,9 +933,9 @@ internal static class Program
             {
                 if (args.Length < 5 ||
                     !KeymapManager.TryParseKeyCode(args[3], out var kf) ||
-                    !KeymapManager.TryParseKeyCode(args[4], out var kt))
+                    !KeymapManager.TryParseTargetKeyCode(args[4], out var kt))
                 {
-                    WriteConsole("Usage: WAR.exe --keymap <pkg> --key <FROM> <TO>");
+                    WriteConsole("Usage: WAR.exe --keymap <pkg> --key <FROM> <TO> (TO must not be gamepad 800..820)");
                     return 2;
                 }
                 var res = KeymapManager.AppendBinding(det.DataDirectoryPath, pkg, $"key {kf} {kt}");
@@ -1603,8 +1603,8 @@ internal static class Program
             td.SetEphemeralLaunchConfig(effCfg);
         }
 
-        // Stop any stale app-specific window brander so the Android home screen shows cleanly.
-        appIntegration.StopWindowBrander();
+        // Keep the lightweight F1 AI keymap watcher active without overriding the home window title/icon.
+        appIntegration.LaunchHotkeyWatcher(initialWaitSeconds: 30);
         var startRes = await runtime.StartRuntime();
         if (!startRes.Success)
         {
@@ -2110,7 +2110,7 @@ internal static class Program
 
     private static string GetHelpText() =>
         """
-        Win-Android Runtime (WAR) 1.0.5 - Paras Tech Industries
+        Win-Android Runtime (WAR) 1.0.6 - Paras Tech Industries
 
         Usage:
           WAR.exe <file.apk|file.xapk|file.apks|file.apkm> [--no-launch] [--headless]

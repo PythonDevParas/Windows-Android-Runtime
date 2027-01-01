@@ -2,6 +2,23 @@
 
 All notable changes to Win-Android Runtime (WAR) are documented in this file.
 
+## [1.0.6] - 2027-01-01 — WAR 1.0.6 — Keymapping Fixes & APK Icon
+
+Developer: **Paras Tech Industries**
+
+### Fixed & Improved
+- **Keymapping fixes (`KeymapManager.cs`, `AiKeymapManager.cs`, `war_window.c`, `Program.cs`):**
+  - `KeymapManager.AppendBinding` now validates bindings and replaces any existing entry sharing a trigger key (previously duplicate keys were appended and shadowed forever because TinyDroid's `core/src/keymap.rs` stops at the first matching entry).
+  - Both `KeymapManager` and `AiKeymapManager` now write clean Unix LF (`\n`, UTF-8 without BOM) with atomic `.tmp` + `.bak` backup, matching TinyDroid's `Keymap.java`.
+  - `KeymapManager.TryParseKeyCode` now parses numeric Android keycodes first (so `"3"`/`"4"` stay reserved Home/Back instead of matching digit keys; added `DIGIT0..DIGIT9`, `NUM0..NUM9`, arrow aliases, and `PAD_*` gamepad codes), and added `TryParseTargetKeyCode` rejecting gamepad target codes `800..820` on `--key <FROM> <TO>`.
+  - `AiKeymapManager.ResolveTargetPackageName` now ranks packages by the newest timestamp across both `data-app-*.ram` (updated on launch/exit) and `data-app-*.txt` (written on install), so pressing `F1` targets the most recently active app instead of only the most recently installed app.
+  - Added `--hotkey-only` mode in `war-window.exe` and started it inside `WAR.exe --android` so `F1` AI keymapping works even when apps are launched from the Android home screen (without overriding the home window title/icon).
+  - Added a 20s timeout cap on text-only AI fallback requests and clearer guidance when a slow/text-only model (e.g. `Cognixx-pro`) rejects `image_url` or times out.
+  - Updated `tests/test_compatibility/AiKeymapTests.cs` to cover all of the above.
+- **Icons & file associations:**
+  - Updated `WAR.exe`'s embedded application icon to `icon/APK.ico`.
+  - Updated Windows file associations (`FileAssociationManager.cs`, `scripts/register_war_associations.reg`, and `scripts/build.ps1`) so `.apk`, `.xapk`, `.apks`, and `.apkm` files display `icon\APK.ico`.
+
 ## [1.0.5] - 2027-01-01 — WAR 1.0.5 — Modern Installer & Custom Icons
 
 Developer: **Paras Tech Industries**

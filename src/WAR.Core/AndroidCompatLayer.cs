@@ -116,7 +116,7 @@ public sealed record WarAclSnapshot(
 /// </summary>
 public static class AndroidCompatLayer
 {
-    public const string LayerVersion = "1.0.5";
+    public const string LayerVersion = "1.0.6";
     public const string ArchitectureFlow =
         "Windows Host -> WAR Core Runtime -> WAR-ACL -> Android Runtime (Tinydroid) -> Android Applications";
 

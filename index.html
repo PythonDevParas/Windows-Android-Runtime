@@ -107,8 +107,18 @@
   <script type="application/json" id="war-updates">
   {
     "project": "Win-Android Runtime (WAR)",
-    "latest": "1.0.5",
+    "latest": "1.0.6",
     "releases": [
+      {
+        "version": "1.0.6",
+        "tag": "v1.0.6",
+        "title": "WAR 1.0.6 — Keymapping Fixes & APK Icon",
+        "released_at": "2027-01-01",
+        "zip_url": "https://github.com/PythonDevParas/Windows-Android-Runtime/releases/download/v1.0.6/WAR-1.0.6-win-x64.zip",
+        "zip_sha256": "34cc7dc5cb5cacd4f26f27128ddf1c0c3ad9a24d61dc5f91f38068c93389e6e5",
+        "installer_url": "https://github.com/PythonDevParas/Windows-Android-Runtime/releases/download/v1.0.6/WAR.1.0.6.installer.exe",
+        "notes": "Fixes keymapping end-to-end: replaces duplicate trigger keys in KeymapManager.AppendBinding so rebound keys are never shadowed, writes clean Unix LF keymap files with .bak backups matching TinyDroid Keymap.java, parses numeric Home/Back codes first and blocks gamepad targets 800..820 in --key, detects the most recently active app via .ram timestamps, enables F1 AI keymapping during WAR.exe --android via war-window.exe --hotkey-only, caps text-only AI fallback timeout to 20s with clearer Cognixx-pro hints, and updates WAR.exe plus Windows package associations (.apk/.xapk/.apks/.apkm) to icon/APK.ico."
+      },
       {
         "version": "1.0.5",
         "tag": "v1.0.5",

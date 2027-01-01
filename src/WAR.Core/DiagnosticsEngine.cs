@@ -30,8 +30,8 @@ public sealed record DiagnosticReportPayload(
 /// </summary>
 public static class DiagnosticsEngine
 {
-    public const string WarVersion = "1.0.5";
-    public const string ReleaseTitle = "WAR 1.0.5 — Modern Installer & Custom Icons";
+    public const string WarVersion = "1.0.6";
+    public const string ReleaseTitle = "WAR 1.0.6 — Keymapping Fixes & APK Icon";
 
     private static readonly Regex[] SecretPatterns =
     [

@@ -48,6 +48,12 @@ public static class FileAssociationManager
 
         try
         {
+            var exeDir = Path.GetDirectoryName(fullExe) ?? AppContext.BaseDirectory;
+            var apkIcoCandidate = Path.Combine(exeDir, "icon", "APK.ico");
+            var defaultIconValue = File.Exists(apkIcoCandidate)
+                ? $"\"{Path.GetFullPath(apkIcoCandidate)}\",0"
+                : $"\"{fullExe}\",0";
+
             using var capKey = Registry.CurrentUser.CreateSubKey(CapabilitiesKey, writable: true);
             capKey.SetValue("ApplicationName", "Win-Android Runtime (WAR)");
             capKey.SetValue("ApplicationDescription", "Installs and launches Android APK, XAPK, APKS, and APKM files locally via a compatible runtime.");
@@ -63,7 +69,7 @@ public static class FileAssociationManager
 
                     using (var iconKey = progKey.CreateSubKey("DefaultIcon", writable: true))
                     {
-                        iconKey.SetValue(null, $"\"{fullExe}\",0");
+                        iconKey.SetValue(null, defaultIconValue);
                     }
 
                     using (var cmdKey = progKey.CreateSubKey(@"shell\open\command", writable: true))

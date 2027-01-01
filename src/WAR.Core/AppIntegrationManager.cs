@@ -365,6 +365,15 @@ public sealed class AppIntegrationManager
         _ = NativeBridge.SpawnProcess(helper, ["--hide"], Path.GetDirectoryName(helper));
     }
 
+    public void LaunchHotkeyWatcher(int initialWaitSeconds = 30)
+    {
+        var helper = FindWindowHelperExe();
+        if (helper is null) return;
+        var (rc, pid) = NativeBridge.SpawnProcess(helper, ["--hotkey-only", initialWaitSeconds.ToString()], Path.GetDirectoryName(helper));
+        if (rc == 0)
+            _logger.Info("AppIntegration", $"Started F1 AI keymap watcher PID={pid}.");
+    }
+
     public void StopWindowBrander()
     {
         var helper = FindWindowHelperExe();

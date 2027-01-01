@@ -242,7 +242,7 @@ if (Test-Path (Join-Path $RepoRoot "scripts\register_war_associations.reg")) {
 $WarIconSrc = Join-Path $RepoRoot "icon\WAR.ico"
 $IconStageDir = Join-Path $StagingDir "icon"
 New-Item -ItemType Directory -Force -Path $IconStageDir | Out-Null
-foreach ($iconFile in @("WAR.ico", "WAR-Updater.ico", "WAR-Uninstaller.ico", "WAR-FPS-Booster.ico", "store-icon.ico", "War-icon.ico")) {
+foreach ($iconFile in @("WAR.ico", "WAR-Updater.ico", "WAR-Uninstaller.ico", "WAR-FPS-Booster.ico", "APK.ico", "store-icon.ico", "War-icon.ico")) {
     $srcIco = Join-Path $RepoRoot ("icon\" + $iconFile)
     if (Test-Path $srcIco) {
         Copy-Item -Path $srcIco -Destination $IconStageDir -Force

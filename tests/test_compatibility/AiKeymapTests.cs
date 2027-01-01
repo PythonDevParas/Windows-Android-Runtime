@@ -169,6 +169,35 @@ internal static class AiKeymapTests
             TestRunner.AssertTrue(!denyRes.Success && denyRes.Message.Contains("text-only", StringComparison.OrdinalIgnoreCase),
                 "Refuses text-only fallback when disabled");
             Console.WriteLine("  OK: Text-only API rejection detected honestly (draft fallback + deny mode)");
+
+            // 7. KeymapManager fixes: LF line endings, duplicate key replacement, numeric-first Home/Back, gamepad target block
+            var kmData = Path.Combine(tempDir, "km_storage");
+            TestRunner.AssertTrue(!KeymapManager.TryParseKeyCode("3", out _), "Numeric 3 (Home) blocked");
+            TestRunner.AssertTrue(!KeymapManager.TryParseKeyCode("4", out _), "Numeric 4 (Back) blocked");
+            TestRunner.AssertTrue(KeymapManager.TryParseKeyCode("DIGIT3", out int d3) && d3 == 10, "DIGIT3 maps to KEYCODE_3 (10)");
+            TestRunner.AssertTrue(KeymapManager.TryParseKeyCode("PAD_A", out int pa) && pa == 800, "PAD_A maps to 800");
+            TestRunner.AssertTrue(!KeymapManager.TryParseTargetKeyCode("805", out _), "key target rejects gamepad range 800..820");
+            var r1 = KeymapManager.AppendBinding(kmData, "org.war.game", "tap 62 0.2 0.2");
+            var r2 = KeymapManager.AppendBinding(kmData, "org.war.game", "tap 62 0.8 0.9");
+            var rBad = KeymapManager.AppendBinding(kmData, "org.war.game", "key 38 805");
+            TestRunner.AssertTrue(r1.Success && r2.Success && !rBad.Success, "AppendBinding replaces cleanly and rejects bad key target");
+            var kmPath = KeymapManager.ResolveKeymapFilePath(kmData, "org.war.game")!;
+            var kmRaw = File.ReadAllText(kmPath);
+            TestRunner.AssertTrue(!kmRaw.Contains('\r') && kmRaw.Contains("tap 62 0.8 0.9") && !kmRaw.Contains("0.2 0.2"),
+                "Keymap uses Unix LF and replaces shadowed duplicate key");
+
+            // 8. ResolveTargetPackageName prefers newer .ram (active app) over older .txt (install time)
+            var sysApps = Path.Combine(kmData, "data", "system", "apps");
+            Directory.CreateDirectory(sysApps);
+            var oldTxt = Path.Combine(sysApps, "data-app-org.war.newerinstall.apk.txt");
+            var activeRam = Path.Combine(sysApps, "data-app-org.war.activegame.apk.ram");
+            File.WriteAllText(oldTxt, "2 0\norg.war.newerinstall\nNewer\n.Main\n1.0\n");
+            File.SetLastWriteTimeUtc(oldTxt, DateTime.UtcNow.AddMinutes(-10));
+            File.WriteAllText(activeRam, "ram");
+            File.SetLastWriteTimeUtc(activeRam, DateTime.UtcNow);
+            TestRunner.AssertEqual("org.war.activegame", AiKeymapManager.ResolveTargetPackageName(null, kmData),
+                "ResolveTargetPackageName picks most recently active .ram app");
+            Console.WriteLine("  OK: KeymapManager LF/dedup/reserved/target validation & active .ram package detection");
         }
         finally
         {

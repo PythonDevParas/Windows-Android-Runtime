@@ -316,7 +316,8 @@ public static class AiKeymapManager
         if (!string.IsNullOrWhiteSpace(explicitPackage) && SafePackageRegex.IsMatch(explicitPackage))
             return explicitPackage;
 
-        // Fall back to most recently accessed app recorded by Tinydroid (data/system/apps/*.act).
+        // Fall back to the most recently active app recorded by Tinydroid
+        // (.ram files update on launch/exit; .txt files are written on install).
         if (!string.IsNullOrWhiteSpace(dataDirectory))
         {
             var sysApps = Path.Combine(dataDirectory, "data", "system", "apps");
@@ -324,14 +325,16 @@ public static class AiKeymapManager
             {
                 try
                 {
-                    var latest = Directory.GetFiles(sysApps, "data-app-*.txt", SearchOption.TopDirectoryOnly)
+                    var latestByActivity = Directory.EnumerateFiles(sysApps, "data-app-*", SearchOption.TopDirectoryOnly)
+                        .Where(f => f.EndsWith(".ram", StringComparison.OrdinalIgnoreCase) ||
+                                    f.EndsWith(".txt", StringComparison.OrdinalIgnoreCase))
                         .Select(f => (File: f, Time: File.GetLastWriteTimeUtc(f)))
                         .OrderByDescending(x => x.Time)
-                        .Select(x => AppRegistry.TryParseTinydroidMetadataFile(x.File)?.PackageName)
+                        .Select(x => ResolvePackageFromMetadataFile(x.File))
                         .FirstOrDefault(p => !string.IsNullOrWhiteSpace(p) &&
                                              !string.Equals(p, "id.tinydroid.home", StringComparison.OrdinalIgnoreCase) &&
                                              !AppRegistry.IsHiddenBackgroundPackage(p));
-                    if (!string.IsNullOrWhiteSpace(latest)) return latest;
+                    if (!string.IsNullOrWhiteSpace(latestByActivity)) return latestByActivity;
                 }
                 catch
                 {
@@ -339,6 +342,22 @@ public static class AiKeymapManager
             }
         }
         return null;
+    }
+
+    private static string? ResolvePackageFromMetadataFile(string filePath)
+    {
+        if (filePath.EndsWith(".txt", StringComparison.OrdinalIgnoreCase))
+        {
+            return AppRegistry.TryParseTinydroidMetadataFile(filePath)?.PackageName;
+        }
+        var name = Path.GetFileName(filePath);
+        if (!name.StartsWith("data-app-", StringComparison.OrdinalIgnoreCase) ||
+            !name.EndsWith(".ram", StringComparison.OrdinalIgnoreCase))
+            return null;
+        var stem = name["data-app-".Length..^".ram".Length];
+        if (stem.EndsWith(".apk", StringComparison.OrdinalIgnoreCase))
+            stem = stem[..^".apk".Length];
+        return SafePackageRegex.IsMatch(stem) ? stem : null;
     }
 
     public static CapturedWindowPng CaptureTinydroidWindowPng()
@@ -621,11 +640,15 @@ public static class AiKeymapManager
                     temperature = 0.2
                 });
 
-                var (tCode, tBody, tErr) = await PostChatCompletionAsync(client, config.Endpoint, apiKey, textPayload, cancellationToken);
+                var (tCode, tBody, tErr) = await PostChatCompletionAsync(client, config.Endpoint, apiKey, textPayload, cancellationToken, perRequestTimeoutSeconds: 20);
                 if (tErr is not null || tCode < 200 || tCode >= 300)
                 {
+                    var modelHint = config.Endpoint.Contains("cognixx", StringComparison.OrdinalIgnoreCase) &&
+                                    config.Model.Contains("pro", StringComparison.OrdinalIgnoreCase)
+                        ? "\nTip: 'Cognixx-pro' frequently times out; try 'WAR.exe --ai-keymap-config --model cognixx-flash' for fast drafts, or use 'WAR.exe --keymap <pkg> --preset shooter|minecraft|wasd' / Ctrl+Shift+F9."
+                        : "\nTip: Try 'WAR.exe --keymap <pkg> --preset shooter|minecraft|wasd' or press Ctrl+Shift+F9 in-game.";
                     return new AiKeymapResult(false, false, false, packageName, null, [],
-                        $"{fallbackReason}\n\nText-only fallback also failed: {tErr ?? $"HTTP {tCode}"}",
+                        $"{fallbackReason}\n\nText-only fallback also failed: {tErr ?? $"HTTP {tCode}"}{modelHint}",
                         tBody);
                 }
                 aiText = ExtractAssistantText(tBody);
@@ -811,7 +834,7 @@ public static class AiKeymapManager
         lines.AddRange(bindings);
 
         var tmpPath = targetPath + ".tmp";
-        File.WriteAllLines(tmpPath, lines, new UTF8Encoding(false));
+        File.WriteAllText(tmpPath, string.Join('\n', lines) + "\n", new UTF8Encoding(false));
         File.Move(tmpPath, targetPath, overwrite: true);
     }
 
@@ -820,10 +843,18 @@ public static class AiKeymapManager
         string endpoint,
         string? apiKey,
         string jsonPayload,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        int? perRequestTimeoutSeconds = null)
     {
         try
         {
+            using var reqCts = perRequestTimeoutSeconds.HasValue
+                ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken)
+                : null;
+            if (reqCts is not null)
+                reqCts.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(perRequestTimeoutSeconds!.Value, 5, 120)));
+            var effectiveToken = reqCts?.Token ?? cancellationToken;
+
             using var req = new HttpRequestMessage(HttpMethod.Post, endpoint);
             req.Content = new StringContent(jsonPayload, Encoding.UTF8, "application/json");
             req.Headers.UserAgent.ParseAdd($"WAR-KeymapAI/{DiagnosticsEngine.WarVersion}");
@@ -836,9 +867,13 @@ public static class AiKeymapManager
                     req.Headers.TryAddWithoutValidation("X-API-Key", apiKey);
                 }
             }
-            using var resp = await client.SendAsync(req, cancellationToken);
-            var body = await resp.Content.ReadAsStringAsync(cancellationToken);
+            using var resp = await client.SendAsync(req, effectiveToken);
+            var body = await resp.Content.ReadAsStringAsync(effectiveToken);
             return ((int)resp.StatusCode, body, null);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return (0, string.Empty, $"Request timed out after {perRequestTimeoutSeconds}s.");
         }
         catch (Exception ex)
         {
