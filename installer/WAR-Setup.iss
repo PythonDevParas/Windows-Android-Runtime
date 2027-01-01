@@ -6,7 +6,7 @@
 ;   License 1.0.0: free for noncommercial/personal use with notices intact; commercial use
 ;   or commercial redistribution requires a paid license from fadla@biome.id).
 ; - Does NOT silently download external runtimes.
-; - Registers .apk association ONLY with explicit user consent (unchecked or optional task).
+; - Registers .apk/.xapk/.apks/.apkm associations ONLY with explicit user consent (unchecked or optional task).
 ; - Installs per-user under %LOCALAPPDATA%\Programs\WAR by default (no admin required).
 
 #define AppName "Win-Android Runtime (WAR)"
@@ -45,8 +45,8 @@ ChangesAssociations=yes
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
-Name: "register_openwith"; Description: "Register WAR in the 'Open with' menu for .apk files"; Flags: checkedonce
-Name: "set_default_apk"; Description: "Set WAR as the default handler for double-clicked .apk files (requires consent)"; Flags: unchecked
+Name: "register_openwith"; Description: "Register WAR in the 'Open with' menu for .apk, .xapk, .apks, and .apkm files"; Flags: checkedonce
+Name: "set_default_apk"; Description: "Set WAR as the default handler for .apk, .xapk, .apks, and .apkm files (requires consent)"; Flags: unchecked
 Name: "aurora_shortcut"; Description: "Create Start Menu launcher for Aurora Store (optional official Android app store)"; Flags: checkedonce
 
 [Files]

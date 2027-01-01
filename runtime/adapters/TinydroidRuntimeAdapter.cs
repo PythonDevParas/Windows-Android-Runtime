@@ -873,6 +873,8 @@ public sealed class TinydroidRuntimeAdapter : IAndroidRuntime
             return OperationResult.Fail("UNSUPPORTED_API", "The application requires a newer Android API level than Tinydroid provides (Android 11 / API 30).", trimmed);
         if (trimmed.Contains("INSTALL_FAILED_INSUFFICIENT_STORAGE", StringComparison.OrdinalIgnoreCase))
             return OperationResult.Fail("INSUFFICIENT_STORAGE", "Not enough disk space to install this application.", trimmed);
+        if (trimmed.Contains("INSTALL_FAILED_MISSING_SPLIT", StringComparison.OrdinalIgnoreCase))
+            return OperationResult.Fail("INCOMPLETE_SPLIT_BUNDLE", "The split APK bundle is incomplete. One or more required split APK files are missing.", trimmed);
         if (trimmed.Contains("INSTALL_FAILED_INVALID_APK", StringComparison.OrdinalIgnoreCase) ||
             trimmed.Contains("INSTALL_PARSE_FAILED", StringComparison.OrdinalIgnoreCase))
             return OperationResult.Fail("INVALID_APK", "The Android package manager rejected this APK as invalid.", trimmed);

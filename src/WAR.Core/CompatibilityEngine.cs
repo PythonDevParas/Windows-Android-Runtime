@@ -212,7 +212,8 @@ public static class CompatibilityEngine
         ApkMetadata apk,
         GraphicsCapabilities? graphics = null,
         bool inspectElfDependencies = true,
-        bool includeLogAudit = false)
+        bool includeLogAudit = false,
+        IReadOnlyList<string>? allApkPaths = null)
     {
         graphics ??= NativeBridge.ProbeGraphics();
         var det = runtime.DetectRuntime();
@@ -311,17 +312,22 @@ public static class CompatibilityEngine
         // Native ARM64 ELF dependency inspection (Module B).
         NativeElfAudit? elfAudit = null;
         if (inspectElfDependencies &&
-            apk.SupportedAbis.Contains("arm64-v8a", StringComparer.OrdinalIgnoreCase) &&
-            File.Exists(apk.FilePath))
+            apk.SupportedAbis.Contains("arm64-v8a", StringComparer.OrdinalIgnoreCase))
         {
-            elfAudit = InspectApkArm64Elf(apk, api.AvailableSystemLibraries);
-            if (elfAudit.NonArm64Libraries.Count > 0)
+            var pathsToScan = (allApkPaths is { Count: > 0 } ? allApkPaths : [apk.FilePath])
+                .Where(File.Exists)
+                .ToArray();
+            if (pathsToScan.Length > 0)
             {
-                warnings.Add($"Found non-AArch64 ELF file(s) under lib/arm64-v8a: {string.Join(", ", elfAudit.NonArm64Libraries.Take(5))}.");
-            }
-            if (elfAudit.MissingDependencies.Count > 0)
-            {
-                warnings.Add($"ARM64 native library dependency check flagged missing .so reference(s): {string.Join(", ", elfAudit.MissingDependencies.Take(8))}.");
+                elfAudit = InspectApkArm64Elf(apk, api.AvailableSystemLibraries, pathsToScan);
+                if (elfAudit.NonArm64Libraries.Count > 0)
+                {
+                    warnings.Add($"Found non-AArch64 ELF file(s) under lib/arm64-v8a: {string.Join(", ", elfAudit.NonArm64Libraries.Take(5))}.");
+                }
+                if (elfAudit.MissingDependencies.Count > 0)
+                {
+                    warnings.Add($"ARM64 native library dependency check flagged missing .so reference(s): {string.Join(", ", elfAudit.MissingDependencies.Take(8))}.");
+                }
             }
         }
 
@@ -731,7 +737,8 @@ public static class CompatibilityEngine
 
     public static NativeElfAudit InspectApkArm64Elf(
         ApkMetadata apk,
-        IReadOnlyList<string> systemLib64Names)
+        IReadOnlyList<string> systemLib64Names,
+        IReadOnlyList<string>? apkPaths = null)
     {
         var inspected = new List<string>();
         var nonArm64 = new List<string>();
@@ -762,57 +769,68 @@ public static class CompatibilityEngine
 
         try
         {
-            using var fs = new FileStream(apk.FilePath, FileMode.Open, FileAccess.Read, FileShare.Read);
-            using var zip = new ZipArchive(fs, ZipArchiveMode.Read, leaveOpen: false);
+            var targets = (apkPaths is { Count: > 0 } ? apkPaths : [apk.FilePath])
+                .Where(File.Exists)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
 
-            var armEntries = zip.Entries
-                .Where(e =>
-                {
-                    var norm = e.FullName.Replace('\\', '/');
-                    return norm.StartsWith("lib/arm64-v8a/", StringComparison.Ordinal) &&
-                           norm.EndsWith(".so", StringComparison.OrdinalIgnoreCase);
-                })
-                .Take(MaxElfFilesInspected)
-                .ToList();
-
-            foreach (var entry in armEntries)
+            int inspectedBudget = MaxElfFilesInspected;
+            foreach (var targetPath in targets)
             {
-                var libName = Path.GetFileName(entry.FullName);
-                if (entry.Length < 64 || entry.Length > MaxElfReadBytes)
-                {
-                    notes.Add($"Skipped ELF inspection for '{libName}' ({entry.Length} bytes).");
-                    continue;
-                }
+                if (inspectedBudget <= 0) break;
+                using var fs = new FileStream(targetPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+                using var zip = new ZipArchive(fs, ZipArchiveMode.Read, leaveOpen: false);
 
-                using var s = entry.Open();
-                using var ms = new MemoryStream((int)Math.Min(entry.Length, 1024 * 1024));
-                var buf = new byte[32768];
-                int total = 0, read;
-                while ((read = s.Read(buf, 0, buf.Length)) > 0)
-                {
-                    total += read;
-                    if (total > MaxElfReadBytes) break;
-                    ms.Write(buf, 0, read);
-                }
-                if (total > MaxElfReadBytes) continue;
-
-                inspected.Add(libName);
-                var data = ms.ToArray();
-                if (!TryParseElf64Needed(data, out int eMachine, out var needed))
-                {
-                    nonArm64.Add($"{libName} (invalid ELF64)");
-                    continue;
-                }
-                if (eMachine != EmAarch64)
-                {
-                    nonArm64.Add($"{libName} (e_machine={eMachine})");
-                    continue;
-                }
-                foreach (var dep in needed)
-                {
-                    if (!bundled.Contains(dep) && !available.Contains(dep))
+                var armEntries = zip.Entries
+                    .Where(e =>
                     {
-                        missingDeps.Add($"{libName} -> {dep}");
+                        var norm = e.FullName.Replace('\\', '/');
+                        return norm.StartsWith("lib/arm64-v8a/", StringComparison.Ordinal) &&
+                               norm.EndsWith(".so", StringComparison.OrdinalIgnoreCase);
+                    })
+                    .Take(inspectedBudget)
+                    .ToList();
+
+                foreach (var entry in armEntries)
+                {
+                    var libName = Path.GetFileName(entry.FullName);
+                    if (entry.Length < 64 || entry.Length > MaxElfReadBytes)
+                    {
+                        notes.Add($"Skipped ELF inspection for '{libName}' ({entry.Length} bytes).");
+                        continue;
+                    }
+
+                    using var s = entry.Open();
+                    using var ms = new MemoryStream((int)Math.Min(entry.Length, 1024 * 1024));
+                    var buf = new byte[32768];
+                    int total = 0, read;
+                    while ((read = s.Read(buf, 0, buf.Length)) > 0)
+                    {
+                        total += read;
+                        if (total > MaxElfReadBytes) break;
+                        ms.Write(buf, 0, read);
+                    }
+                    if (total > MaxElfReadBytes) continue;
+
+                    inspected.Add(libName);
+                    inspectedBudget--;
+                    var data = ms.ToArray();
+                    if (!TryParseElf64Needed(data, out int eMachine, out var needed))
+                    {
+                        nonArm64.Add($"{libName} (invalid ELF64)");
+                        continue;
+                    }
+                    if (eMachine != EmAarch64)
+                    {
+                        nonArm64.Add($"{libName} (e_machine={eMachine})");
+                        continue;
+                    }
+                    foreach (var dep in needed)
+                    {
+                        if (!bundled.Contains(dep) && !available.Contains(dep))
+                        {
+                            missingDeps.Add($"{libName} -> {dep}");
+                        }
                     }
                 }
             }

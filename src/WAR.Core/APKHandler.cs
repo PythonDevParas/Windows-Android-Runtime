@@ -42,9 +42,10 @@ public sealed class APKHandler
                 canonicalPath,
                 Path.GetFileName(canonicalPath),
                 ext.Equals(".xapk", StringComparison.OrdinalIgnoreCase) ||
-                ext.Equals(".apks", StringComparison.OrdinalIgnoreCase)
-                    ? $"Split bundle format ({ext}) is not directly supported by double-click yet. Extract base/split .apk files first."
-                    : $"Unsupported file extension '{ext}'. Select a standard Android .apk file.");
+                ext.Equals(".apks", StringComparison.OrdinalIgnoreCase) ||
+                ext.Equals(".apkm", StringComparison.OrdinalIgnoreCase)
+                    ? $"Split bundle format ({ext}) must be inspected via SplitBundleHandler (double-click directly in WAR.exe)."
+                    : $"Unsupported file extension '{ext}'. Select an Android .apk, .xapk, .apks, or .apkm file.");
         }
 
         var fileName = Path.GetFileName(canonicalPath);

@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
 
 STATUS_HEADINGS = {
     "starting": "Starting WAR",
-    "checking": "Checking APK",
+    "checking": "Checking package",
     "starting_runtime": "Starting Android runtime",
     "connecting": "Connecting to runtime",
     "installing": "Installing Android application",

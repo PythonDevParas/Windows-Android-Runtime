@@ -49,9 +49,38 @@ public sealed record ApkMetadata(
     IReadOnlyList<string>? UsesLibraries = null,
     IReadOnlyList<string>? MetaDataKeys = null)
 {
+    public IReadOnlyList<string> GetRequiredSplitCategories()
+    {
+        if (string.IsNullOrWhiteSpace(RequiredSplitTypes)) return [];
+        var categories = new List<string>();
+        foreach (var raw in RequiredSplitTypes.Split([',', ';', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var token = raw;
+            var sep = token.LastIndexOf("__", StringComparison.Ordinal);
+            if (sep >= 0 && sep + 2 < token.Length)
+                token = token[(sep + 2)..];
+            token = token.Trim().ToLowerInvariant();
+            if (token.Length > 0 && !categories.Contains(token, StringComparer.Ordinal))
+                categories.Add(token);
+        }
+        return categories;
+    }
+
     public bool RequiresAbiSplit =>
-        !string.IsNullOrWhiteSpace(RequiredSplitTypes) &&
-        RequiredSplitTypes.Contains("abi", StringComparison.OrdinalIgnoreCase);
+        GetRequiredSplitCategories().Any(c => c is "abi" || c.Contains("abi", StringComparison.Ordinal));
+
+    public bool RequiresDensitySplit =>
+        GetRequiredSplitCategories().Any(c => c is "density" || c.Contains("density", StringComparison.Ordinal));
+
+    public bool RequiresLanguageSplit =>
+        GetRequiredSplitCategories().Any(c => c is "language" or "lang" or "locale");
+
+    public bool IsSplitPart => !string.IsNullOrWhiteSpace(SplitName);
+
+    public bool IsSplitBase =>
+        !IsSplitPart && (IsSplitRequired || !string.IsNullOrWhiteSpace(RequiredSplitTypes));
+
+    public bool IsStandaloneApk => !IsSplitPart && !IsSplitBase;
 
     public string? FormatGlEsVersion()
     {

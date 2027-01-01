@@ -95,32 +95,85 @@ public sealed class InstallManager
                 }
             };
 
+            int lastExtractPct = -1;
+            Action<ulong, ulong, string> extractProgress = (done, total, entryName) =>
+            {
+                if (total == 0) return;
+                int pct = (int)Math.Clamp((done * 100UL) / total, 0UL, 99UL);
+                if (pct != lastExtractPct)
+                {
+                    lastExtractPct = pct;
+                    _ = reportStatus(new IpcStatusMessage
+                    {
+                        Operation = "install",
+                        File = fileName,
+                        Status = "checking",
+                        Progress = pct,
+                        Message = $"Extracting split bundle ({pct}%): {entryName}",
+                        CanCancel = true
+                    });
+                }
+            };
+
             string? prepError;
             (prepared, prepError) = await Task.Run(
                 () => SplitBundleHandler.PrepareForInstall(
-                    apkPath!, _apkHandler, _logger, onHashProgress: hashProgress, cancellationToken: cancellationToken),
+                    apkPath!,
+                    _apkHandler,
+                    _logger,
+                    onHashProgress: hashProgress,
+                    onExtractProgress: extractProgress,
+                    cancellationToken: cancellationToken),
                 CancellationToken.None);
             cancellationToken.ThrowIfCancellationRequested();
             if (prepared is null)
             {
                 if (cancellationToken.IsCancellationRequested)
                     throw new OperationCanceledException(cancellationToken);
+                var errCode = prepError is not null &&
+                              (prepError.Contains("missing base.apk", StringComparison.OrdinalIgnoreCase) ||
+                               prepError.Contains("split APK part", StringComparison.OrdinalIgnoreCase) ||
+                               prepError.Contains("missing split", StringComparison.OrdinalIgnoreCase))
+                    ? "INCOMPLETE_SPLIT_BUNDLE"
+                    : "INVALID_APK";
                 return await FailAndReport(
                     reportStatus,
                     fileName,
-                    "INVALID_APK",
+                    errCode,
                     prepError ?? "Invalid APK file.",
                     prepError);
             }
 
             var apk = prepared.EffectiveApk;
+            var splitSummary = prepared.FormatSplitSummary();
             _logger.Info("InstallManager",
                 $"Inspected '{apk.FileName}': pkg={apk.PackageName}, app='{apk.ApplicationName}', " +
                 $"ver={apk.VersionName} ({apk.VersionCode}), minSdk={apk.MinSdkVersion?.ToString() ?? "?"}, " +
                 $"abis=[{string.Join(",", apk.SupportedAbis)}], size={apk.FileSizeBytes}B, " +
-                $"splits={prepared.IncludedSplits.Count}, obbs={prepared.ObbFiles.Count}, " +
+                $"layout='{splitSummary}', standalone={prepared.IsStandaloneApk}, " +
+                $"splits={prepared.IncludedSplits.Count}, missing={prepared.MissingRequiredSplits.Count}, obbs={prepared.ObbFiles.Count}, " +
                 $"sha256={apk.Sha256Hex[..Math.Min(12, apk.Sha256Hex.Length)]}...");
             SplitBundleHandler.LogSelectedAbiDetails(_logger, apk);
+
+            // Never attempt to install an incomplete split bundle.
+            if (prepared.IsIncomplete)
+            {
+                bool missingAbi = apk.RequiresAbiSplit && apk.SupportedAbis.Count == 0;
+                var errCode = missingAbi ? "MISSING_NATIVE_SPLIT" : "INCOMPLETE_SPLIT_BUNDLE";
+                var missingList = string.Join("; ", prepared.MissingRequiredSplits);
+                var userMsg = missingAbi && prepared.MissingRequiredSplits.Count == 1
+                    ? $"This APK ({apk.FileName}) is only the base of a split bundle and contains no native libraries (lib/*.so). Missing {missingList}. Install the complete .xapk/.apks bundle or place all split APK files in the same folder."
+                    : $"Incomplete split bundle for {apk.ApplicationName} ({apk.PackageName}). Missing required split(s): {missingList}. Install the complete .xapk/.apks bundle or place all split APK files in the same folder.";
+                return await FailAndReport(
+                    reportStatus,
+                    fileName,
+                    errCode,
+                    userMsg,
+                    $"missing=[{missingList}] | requiredSplitTypes='{apk.RequiredSplitTypes ?? ""}'",
+                    warningBanner,
+                    apk.ApplicationName,
+                    ApkCompatibilityStatus.Unsupported);
+            }
 
             // 2. Detect runtime.
             var detection = runtime.DetectRuntime();
@@ -138,7 +191,10 @@ public sealed class InstallManager
             var host = _runtimeManager.QueryHostInfo();
             var graphics = NativeBridge.ProbeGraphics();
             var compatReport = CompatibilityEngine.EvaluatePackage(
-                runtime, host, apk, graphics, inspectElfDependencies: true, includeLogAudit: false);
+                runtime, host, apk, graphics,
+                inspectElfDependencies: true,
+                includeLogAudit: false,
+                allApkPaths: prepared.ApkPaths);
 
             _logger.Info("CompatibilityEngine",
                 $"Status for '{apk.PackageName}': {compatReport.Status} — {compatReport.Summary} " +
@@ -255,7 +311,7 @@ public sealed class InstallManager
                 Status = "installing",
                 Progress = null,
                 Message = prepared.IsSplitInstall
-                    ? (isUpdate ? $"Updating {apk.ApplicationName} ({prepared.ApkPaths.Count} splits)..." : $"Installing {apk.ApplicationName} ({prepared.ApkPaths.Count} splits)...")
+                    ? (isUpdate ? $"Updating {apk.ApplicationName} ({splitSummary})..." : $"Installing {apk.ApplicationName} ({splitSummary})...")
                     : (isUpdate ? $"Updating {apk.ApplicationName}..." : $"Installing {apk.ApplicationName}..."),
                 Warning = warningBanner,
                 CanCancel = true

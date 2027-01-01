@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using WAR.Core;
 using WAR.Core.Models;
 using WAR.Runtime.Adapters;
@@ -72,6 +73,74 @@ internal static class InstallManagerTests
             TestRunner.AssertTrue(!splitMissRes.Success && splitMissRes.ErrorCode == "MISSING_NATIVE_SPLIT",
                 $"Expected MISSING_NATIVE_SPLIT, got {splitMissRes.ErrorCode}: {splitMissRes.UserMessage}");
             Console.WriteLine("  OK: Bare split-base APK rejected with MISSING_NATIVE_SPLIT");
+
+            // 2c. Complete .xapk split bundle installs atomically via install-create / install-write / install-commit
+            var xapkSrc = Path.Combine(tempDir, "xapk-e2e-src");
+            Directory.CreateDirectory(xapkSrc);
+            var eBase = Path.Combine(xapkSrc, "base.apk");
+            var eArm64 = Path.Combine(xapkSrc, "config.arm64_v8a.apk");
+            var eEn = Path.Combine(xapkSrc, "config.en.apk");
+            var eXhdpi = Path.Combine(xapkSrc, "config.xhdpi.apk");
+            ApkValidationTests.WriteSyntheticApk(eBase, "org.war.test", "Split Test", "1.0", 1, 24, 30, ".MainActivity",
+                [], [], false, [("classes.dex", new byte[32 * 1024])], requiredSplitTypes: "base__abi,base__density,base__language");
+            ApkValidationTests.WriteSyntheticApk(eArm64, "org.war.test", "Split Test", "1.0", 1, 24, 30, "",
+                [], [], false, [("lib/arm64-v8a/libsplit.so", [0x7F, (byte)'E', (byte)'L', (byte)'F'])], splitName: "config.arm64_v8a");
+            ApkValidationTests.WriteSyntheticApk(eEn, "org.war.test", "Split Test", "1.0", 1, 24, 30, "",
+                [], [], false, [("resources.arsc", [1, 2, 3])], splitName: "config.en");
+            ApkValidationTests.WriteSyntheticApk(eXhdpi, "org.war.test", "Split Test", "1.0", 1, 24, 30, "",
+                [], [], false, [("resources.arsc", [4, 5, 6])], splitName: "config.xhdpi");
+            var fullXapk = Path.Combine(tempDir, "full.xapk");
+            using (var z = System.IO.Compression.ZipFile.Open(fullXapk, System.IO.Compression.ZipArchiveMode.Create))
+            {
+                z.CreateEntryFromFile(eBase, "base.apk");
+                z.CreateEntryFromFile(eArm64, "config.arm64_v8a.apk");
+                z.CreateEntryFromFile(eEn, "config.en.apk");
+                z.CreateEntryFromFile(eXhdpi, "config.xhdpi.apk");
+            }
+            lock (server.SeenServices) server.SeenServices.Clear();
+            server.SeedPackage("org.war.test", "/data/app/org.war.test/base.apk");
+            var xapkMessages = new List<string>();
+            var xapkRes = await manager.InstallAndLaunchAsync(fullXapk, false, msg =>
+            {
+                xapkMessages.Add(msg.Message);
+                return Task.CompletedTask;
+            }, CancellationToken.None);
+            TestRunner.AssertTrue(xapkRes.Success, $"XAPK install failed: {xapkRes.UserMessage} | {xapkRes.DiagnosticDetail}");
+            lock (server.SeenServices)
+            {
+                TestRunner.AssertTrue(server.SeenServices.Any(s => s.Contains("install-create")), "Session install-create used");
+                TestRunner.AssertEqual(4, server.SeenServices.Count(s => s.Contains("install-write")), "All 4 split APKs written to session");
+                TestRunner.AssertTrue(server.SeenServices.Any(s => s.Contains("install-commit")), "Session install-commit used");
+            }
+            TestRunner.AssertTrue(xapkMessages.Any(m => m.Contains("Extracting split bundle", StringComparison.OrdinalIgnoreCase)),
+                "Extraction progress message emitted");
+            Console.WriteLine("  OK: End-to-end .xapk atomic multi-APK session install");
+
+            // 2d. Incomplete .xapk missing required density split blocked with INCOMPLETE_SPLIT_BUNDLE
+            var incXapk = Path.Combine(tempDir, "missing-density.xapk");
+            using (var z = System.IO.Compression.ZipFile.Open(incXapk, System.IO.Compression.ZipArchiveMode.Create))
+            {
+                z.CreateEntryFromFile(eBase, "base.apk");
+                z.CreateEntryFromFile(eArm64, "config.arm64_v8a.apk");
+                z.CreateEntryFromFile(eEn, "config.en.apk");
+            }
+            var incRes = await manager.InstallAndLaunchAsync(incXapk, false, _ => Task.CompletedTask, CancellationToken.None);
+            TestRunner.AssertTrue(!incRes.Success && incRes.ErrorCode == "INCOMPLETE_SPLIT_BUNDLE" &&
+                                  incRes.UserMessage!.Contains("density", StringComparison.OrdinalIgnoreCase),
+                $"Expected INCOMPLETE_SPLIT_BUNDLE naming density, got {incRes.ErrorCode}: {incRes.UserMessage}");
+            Console.WriteLine("  OK: Incomplete .xapk missing density split blocked cleanly");
+
+            // 2e. Incomplete .xapk missing base.apk blocked with INCOMPLETE_SPLIT_BUNDLE
+            var noBaseBundle = Path.Combine(tempDir, "no-base.xapk");
+            using (var z = System.IO.Compression.ZipFile.Open(noBaseBundle, System.IO.Compression.ZipArchiveMode.Create))
+            {
+                z.CreateEntryFromFile(eArm64, "config.arm64_v8a.apk");
+            }
+            var noBaseRes = await manager.InstallAndLaunchAsync(noBaseBundle, false, _ => Task.CompletedTask, CancellationToken.None);
+            TestRunner.AssertTrue(!noBaseRes.Success && noBaseRes.ErrorCode == "INCOMPLETE_SPLIT_BUNDLE" &&
+                                  noBaseRes.UserMessage!.Contains("base.apk", StringComparison.OrdinalIgnoreCase),
+                $"Expected INCOMPLETE_SPLIT_BUNDLE naming base.apk, got {noBaseRes.ErrorCode}: {noBaseRes.UserMessage}");
+            Console.WriteLine("  OK: Incomplete .xapk missing base.apk blocked cleanly");
 
             // 3. Safe cancellation mid-transfer (use incompressible bytes so ZIP stays > 256 KB)
             server.UploadChunkDelayMs = 150;

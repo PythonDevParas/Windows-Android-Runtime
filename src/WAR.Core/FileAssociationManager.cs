@@ -5,9 +5,10 @@ using WAR.Core.Models;
 namespace WAR.Core;
 
 /// <summary>
-/// Per-user Windows Registry APK file association (HKCU\Software\Classes).
+/// Per-user Windows Registry Android package file associations (HKCU\Software\Classes)
+/// for .apk, .xapk, .apks, and .apkm.
 /// Requires NO administrator privileges, quotes "%1" safely for paths with spaces,
-/// never associates .apk directly with Python, and supports repair & clean uninstall.
+/// never associates packages directly with Python, and supports repair & clean uninstall.
 /// </summary>
 public static class FileAssociationManager
 {
@@ -16,6 +17,14 @@ public static class FileAssociationManager
     public const string ProgIdKey = @"Software\Classes\WAR.APK";
     public const string AppRegKey = @"Software\RegisteredApplications";
     public const string CapabilitiesKey = @"Software\WAR\Capabilities";
+
+    public static readonly (string Extension, string ProgId, string Description)[] SupportedAssociations =
+    [
+        (".apk", "WAR.APK", "Android Application Package"),
+        (".xapk", "WAR.XAPK", "Android XAPK Bundle"),
+        (".apks", "WAR.APKS", "Android Split APK Set"),
+        (".apkm", "WAR.APKM", "Android Split APK Bundle")
+    ];
 
     private const uint ShcneAssocChanged = 0x08000000;
     private const uint ShcnfIdList = 0x0000;
@@ -34,60 +43,61 @@ public static class FileAssociationManager
         if (fullExe.EndsWith("python.exe", StringComparison.OrdinalIgnoreCase) ||
             fullExe.EndsWith("pythonw.exe", StringComparison.OrdinalIgnoreCase))
         {
-            return OperationResult.Fail("INVALID_HANDLER", "APK files must be associated with WAR.exe, never Python directly.");
+            return OperationResult.Fail("INVALID_HANDLER", "Android package files must be associated with WAR.exe, never Python directly.");
         }
 
         try
         {
-            // Register WAR.APK ProgId with properly quoted command line supporting spaces.
-            using (var progKey = Registry.CurrentUser.CreateSubKey(ProgIdKey, writable: true))
+            using var capKey = Registry.CurrentUser.CreateSubKey(CapabilitiesKey, writable: true);
+            capKey.SetValue("ApplicationName", "Win-Android Runtime (WAR)");
+            capKey.SetValue("ApplicationDescription", "Installs and launches Android APK, XAPK, APKS, and APKM files locally via a compatible runtime.");
+            using var fa = capKey.CreateSubKey("FileAssociations", writable: true);
+
+            foreach (var (ext, progId, desc) in SupportedAssociations)
             {
-                progKey.SetValue(null, "Android Application Package");
-                progKey.SetValue("FriendlyTypeName", "Android Application Package (WAR)");
-
-                using (var iconKey = progKey.CreateSubKey("DefaultIcon", writable: true))
+                var progKeyPath = $@"Software\Classes\{progId}";
+                using (var progKey = Registry.CurrentUser.CreateSubKey(progKeyPath, writable: true))
                 {
-                    iconKey.SetValue(null, $"\"{fullExe}\",0");
-                }
+                    progKey.SetValue(null, desc);
+                    progKey.SetValue("FriendlyTypeName", $"{desc} (WAR)");
 
-                using (var cmdKey = progKey.CreateSubKey(@"shell\open\command", writable: true))
-                {
-                    cmdKey.SetValue(null, $"\"{fullExe}\" \"%1\"");
-                }
-
-                using (var shellOpen = progKey.CreateSubKey(@"shell\open", writable: true))
-                {
-                    shellOpen.SetValue("FriendlyAppName", "Win-Android Runtime (WAR)");
-                }
-            }
-
-            // Always register under OpenWithProgids so users can pick WAR without hijacking defaults.
-            using (var extKey = Registry.CurrentUser.CreateSubKey(ExtensionKey, writable: true))
-            {
-                using (var openWith = extKey.CreateSubKey("OpenWithProgids", writable: true))
-                {
-                    openWith.SetValue(ProgId, Array.Empty<byte>(), RegistryValueKind.Binary);
-                }
-
-                // Set as HKCU default ONLY when explicit consent is given.
-                if (setAsDefaultWithConsent)
-                {
-                    var existing = extKey.GetValue(null) as string;
-                    if (!string.IsNullOrEmpty(existing) && !existing.Equals(ProgId, StringComparison.Ordinal))
+                    using (var iconKey = progKey.CreateSubKey("DefaultIcon", writable: true))
                     {
-                        extKey.SetValue("WAR.PreviousHandler", existing, RegistryValueKind.String);
+                        iconKey.SetValue(null, $"\"{fullExe}\",0");
                     }
-                    extKey.SetValue(null, ProgId, RegistryValueKind.String);
-                }
-            }
 
-            // Register Windows Default Apps capabilities metadata.
-            using (var capKey = Registry.CurrentUser.CreateSubKey(CapabilitiesKey, writable: true))
-            {
-                capKey.SetValue("ApplicationName", "Win-Android Runtime (WAR)");
-                capKey.SetValue("ApplicationDescription", "Installs and launches Android APK files locally via a compatible runtime.");
-                using var fa = capKey.CreateSubKey("FileAssociations", writable: true);
-                fa.SetValue(".apk", ProgId);
+                    using (var cmdKey = progKey.CreateSubKey(@"shell\open\command", writable: true))
+                    {
+                        cmdKey.SetValue(null, $"\"{fullExe}\" \"%1\"");
+                    }
+
+                    using (var shellOpen = progKey.CreateSubKey(@"shell\open", writable: true))
+                    {
+                        shellOpen.SetValue("FriendlyAppName", "Win-Android Runtime (WAR)");
+                    }
+                }
+
+                // Always register under OpenWithProgids so users can pick WAR without hijacking defaults.
+                using (var extKey = Registry.CurrentUser.CreateSubKey($@"Software\Classes\{ext}", writable: true))
+                {
+                    using (var openWith = extKey.CreateSubKey("OpenWithProgids", writable: true))
+                    {
+                        openWith.SetValue(progId, Array.Empty<byte>(), RegistryValueKind.Binary);
+                    }
+
+                    // Set as HKCU default ONLY when explicit consent is given.
+                    if (setAsDefaultWithConsent)
+                    {
+                        var existing = extKey.GetValue(null) as string;
+                        if (!string.IsNullOrEmpty(existing) && !existing.Equals(progId, StringComparison.Ordinal))
+                        {
+                            extKey.SetValue("WAR.PreviousHandler", existing, RegistryValueKind.String);
+                        }
+                        extKey.SetValue(null, progId, RegistryValueKind.String);
+                    }
+                }
+
+                fa.SetValue(ext, progId);
             }
 
             using (var regApps = Registry.CurrentUser.CreateSubKey(AppRegKey, writable: true))
@@ -96,14 +106,15 @@ public static class FileAssociationManager
             }
 
             NotifyShellChanged();
+            var extList = string.Join(", ", SupportedAssociations.Select(a => a.Extension));
             return OperationResult.Ok(
                 setAsDefaultWithConsent
-                    ? "Associated .apk files with WAR (HKCU default)."
-                    : "Registered WAR as an available .apk handler (existing default preserved).");
+                    ? $"Associated {extList} files with WAR (HKCU default)."
+                    : $"Registered WAR as an available handler for {extList} (existing defaults preserved).");
         }
         catch (Exception ex)
         {
-            return OperationResult.Fail("ASSOC_REGISTER_FAILED", "Failed to register .apk file association.", ex.Message);
+            return OperationResult.Fail("ASSOC_REGISTER_FAILED", "Failed to register Android package file associations.", ex.Message);
         }
     }
 
@@ -114,33 +125,37 @@ public static class FileAssociationManager
     {
         try
         {
-            using (var extKey = Registry.CurrentUser.OpenSubKey(ExtensionKey, writable: true))
+            foreach (var (ext, progId, _) in SupportedAssociations)
             {
-                if (extKey is not null)
+                using (var extKey = Registry.CurrentUser.OpenSubKey($@"Software\Classes\{ext}", writable: true))
                 {
-                    using (var openWith = extKey.OpenSubKey("OpenWithProgids", writable: true))
+                    if (extKey is not null)
                     {
-                        openWith?.DeleteValue(ProgId, throwOnMissingValue: false);
-                    }
+                        using (var openWith = extKey.OpenSubKey("OpenWithProgids", writable: true))
+                        {
+                            openWith?.DeleteValue(progId, throwOnMissingValue: false);
+                        }
 
-                    var current = extKey.GetValue(null) as string;
-                    if (string.Equals(current, ProgId, StringComparison.Ordinal))
-                    {
-                        var prev = extKey.GetValue("WAR.PreviousHandler") as string;
-                        if (!string.IsNullOrEmpty(prev))
+                        var current = extKey.GetValue(null) as string;
+                        if (string.Equals(current, progId, StringComparison.Ordinal))
                         {
-                            extKey.SetValue(null, prev, RegistryValueKind.String);
+                            var prev = extKey.GetValue("WAR.PreviousHandler") as string;
+                            if (!string.IsNullOrEmpty(prev))
+                            {
+                                extKey.SetValue(null, prev, RegistryValueKind.String);
+                            }
+                            else
+                            {
+                                extKey.DeleteValue(string.Empty, throwOnMissingValue: false);
+                            }
                         }
-                        else
-                        {
-                            extKey.DeleteValue(string.Empty, throwOnMissingValue: false);
-                        }
+                        extKey.DeleteValue("WAR.PreviousHandler", throwOnMissingValue: false);
                     }
-                    extKey.DeleteValue("WAR.PreviousHandler", throwOnMissingValue: false);
                 }
+
+                Registry.CurrentUser.DeleteSubKeyTree($@"Software\Classes\{progId}", throwOnMissingSubKey: false);
             }
 
-            Registry.CurrentUser.DeleteSubKeyTree(ProgIdKey, throwOnMissingSubKey: false);
             Registry.CurrentUser.DeleteSubKeyTree(@"Software\WAR", throwOnMissingSubKey: false);
 
             using (var regApps = Registry.CurrentUser.OpenSubKey(AppRegKey, writable: true))
@@ -149,11 +164,11 @@ public static class FileAssociationManager
             }
 
             NotifyShellChanged();
-            return OperationResult.Ok("Removed WAR .apk file association cleanly.");
+            return OperationResult.Ok("Removed WAR file associations (.apk, .xapk, .apks, .apkm) cleanly.");
         }
         catch (Exception ex)
         {
-            return OperationResult.Fail("ASSOC_REMOVE_FAILED", "Failed to remove .apk file association.", ex.Message);
+            return OperationResult.Fail("ASSOC_REMOVE_FAILED", "Failed to remove WAR file associations.", ex.Message);
         }
     }
 

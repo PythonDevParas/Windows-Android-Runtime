@@ -53,7 +53,7 @@ internal static class Program
         if (args.Length == 0)
         {
             // No dashboard / main UI by design. Show concise status guidance.
-            ShowInfo("WAR runs automatically when you double-click an .apk file.\n\nUse 'WAR.exe --help' from a terminal for setup and diagnostic options.");
+            ShowInfo("WAR runs automatically when you double-click an .apk, .xapk, .apks, or .apkm file.\n\nUse 'WAR.exe --help' from a terminal for setup and diagnostic options.");
             return 0;
         }
 
@@ -230,7 +230,7 @@ internal static class Program
                             return 1;
                         }
                         var report = CompatibilityEngine.EvaluatePackage(
-                            runtimeManager.ActiveRuntime, runtimeManager.QueryHostInfo(), bundle.EffectiveApk, includeLogAudit: true);
+                            runtimeManager.ActiveRuntime, runtimeManager.QueryHostInfo(), bundle.EffectiveApk, includeLogAudit: true, allApkPaths: bundle.ApkPaths);
                         WriteConsole(JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true }));
                         return report.Status == ApkCompatibilityStatus.Unsupported ? 1 : 0;
                     }
@@ -387,17 +387,68 @@ internal static class Program
                         WriteConsole(JsonSerializer.Serialize(new
                         {
                             valid = bundle.EffectiveApk.IsValid,
+                            is_bundle = bundle.IsBundle,
+                            is_standalone = bundle.IsStandaloneApk,
+                            is_split_base = bundle.EffectiveApk.IsSplitBase,
+                            is_incomplete = bundle.IsIncomplete,
+                            split_summary = bundle.FormatSplitSummary(),
+                            manifest_package_name = bundle.ManifestPackageName,
                             apk = bundle.EffectiveApk,
+                            split_parts = bundle.SplitParts.Select(p => new
+                            {
+                                file = p.FileName,
+                                split_name = p.SplitName,
+                                kind = p.Kind.ToString(),
+                                qualifier = p.Qualifier,
+                                included = p.Included,
+                                reason = p.Reason
+                            }).ToArray(),
                             included_splits = bundle.IncludedSplits,
                             skipped_splits = bundle.SkippedSplits,
+                            missing_required_splits = bundle.MissingRequiredSplits,
                             obb_files = bundle.ObbFiles.Select(o => $"{o.PackageName}/{o.FileName}").ToArray()
                         }, new JsonSerializerOptions { WriteIndented = true }));
-                        return bundle.EffectiveApk.IsValid ? 0 : 1;
+                        return bundle.EffectiveApk.IsValid && !bundle.IsIncomplete ? 0 : 1;
                     }
                 }
-                var meta = apkHandler.InspectApk(args[1]);
-                WriteConsole(JsonSerializer.Serialize(meta, new JsonSerializerOptions { WriteIndented = true }));
-                return meta.IsValid ? 0 : 1;
+                var (singlePkg, singleErr) = SplitBundleHandler.PrepareForInstall(args[1], apkHandler, logger);
+                using (singlePkg)
+                {
+                    if (singlePkg is null)
+                    {
+                        var meta = apkHandler.InspectApk(args[1]);
+                        WriteConsole(JsonSerializer.Serialize(new
+                        {
+                            valid = false,
+                            error = singleErr ?? meta.ValidationError,
+                            apk = meta
+                        }, new JsonSerializerOptions { WriteIndented = true }));
+                        return 1;
+                    }
+                    WriteConsole(JsonSerializer.Serialize(new
+                    {
+                        valid = singlePkg.EffectiveApk.IsValid,
+                        is_bundle = singlePkg.IsBundle,
+                        is_standalone = singlePkg.IsStandaloneApk,
+                        is_split_base = singlePkg.EffectiveApk.IsSplitBase,
+                        is_incomplete = singlePkg.IsIncomplete,
+                        split_summary = singlePkg.FormatSplitSummary(),
+                        apk = singlePkg.EffectiveApk,
+                        split_parts = singlePkg.SplitParts.Select(p => new
+                        {
+                            file = p.FileName,
+                            split_name = p.SplitName,
+                            kind = p.Kind.ToString(),
+                            qualifier = p.Qualifier,
+                            included = p.Included,
+                            reason = p.Reason
+                        }).ToArray(),
+                        included_splits = singlePkg.IncludedSplits,
+                        skipped_splits = singlePkg.SkippedSplits,
+                        missing_required_splits = singlePkg.MissingRequiredSplits
+                    }, new JsonSerializerOptions { WriteIndented = true }));
+                    return singlePkg.EffectiveApk.IsValid && !singlePkg.IsIncomplete ? 0 : 1;
+                }
             }
 
             case "--list-apps":

@@ -24,7 +24,7 @@ if (-not $WarExePath -or -not (Test-Path $WarExePath)) {
 $FullExe = (Resolve-Path $WarExePath).Path
 
 if ($SetDefault -and -not $Consent) {
-    $reply = Read-Host "Set WAR ($FullExe) as your default Windows handler for .apk files? (yes/no)"
+    $reply = Read-Host "Set WAR ($FullExe) as your default Windows handler for .apk, .xapk, .apks, and .apkm files? (yes/no)"
     if ($reply -in @("yes", "y", "YES", "Y")) {
         $Consent = $true
     }
@@ -41,6 +41,6 @@ if ($SetDefault -and $Consent) {
 
 & $FullExe @argsList
 if ($LASTEXITCODE -ne 0) {
-    throw "WAR.exe returned exit code $LASTEXITCODE while registering .apk association."
+    throw "WAR.exe returned exit code $LASTEXITCODE while registering Android package associations."
 }
 Write-Host "Done."

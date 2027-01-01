@@ -177,6 +177,197 @@ internal static class ApkValidationTests
             var (evilPkg, evilErr) = SplitBundleHandler.PrepareForInstall(evilXapk, handler, logger);
             TestRunner.AssertTrue(evilPkg is null && !string.IsNullOrWhiteSpace(evilErr), "Traversal XAPK must be rejected");
             Console.WriteLine("  OK: Malicious XAPK path traversal rejected");
+
+            // 12. Standalone APK vs Split Base classification
+            var (standalonePkg, standaloneErr) = SplitBundleHandler.PrepareForInstall(validApk, handler, logger);
+            using (standalonePkg)
+            {
+                TestRunner.AssertTrue(standalonePkg is not null && standaloneErr is null, "Standalone APK prepared");
+                TestRunner.AssertTrue(standalonePkg!.IsStandaloneApk && !standalonePkg.EffectiveApk.IsSplitBase, "Standalone APK detected");
+                TestRunner.AssertTrue(!standalonePkg.IsIncomplete, "Standalone APK is complete");
+                TestRunner.AssertEqual(SplitPartKind.Base, standalonePkg.SplitParts[0].Kind, "Single APK classified as Base");
+            }
+            Console.WriteLine("  OK: Standalone APK detection");
+
+            // 13. Full .xapk with manifest.json, base, arm64-v8a, armeabi-v7a, language, density, OBB & extract progress
+            var richSrcDir = Path.Combine(tempDir, "rich-xapk-src");
+            Directory.CreateDirectory(richSrcDir);
+            var rBase = Path.Combine(richSrcDir, "base.apk");
+            var rArm64 = Path.Combine(richSrcDir, "config.arm64_v8a.apk");
+            var rArm32 = Path.Combine(richSrcDir, "config.armeabi_v7a.apk");
+            var rEn = Path.Combine(richSrcDir, "config.en.apk");
+            var rXhdpi = Path.Combine(richSrcDir, "config.xhdpi.apk");
+            WriteSyntheticApk(rBase, "org.war.rich", "Rich Game", "2.0", 20, 24, 30, ".Main", [], [], false,
+                [("classes.dex", new byte[128 * 1024])], requiredSplitTypes: "base__abi,base__density,base__language");
+            WriteSyntheticApk(rArm64, "org.war.rich", "Rich Game", "2.0", 20, 24, 30, "", [], [], false,
+                [("lib/arm64-v8a/libgame.so", [0x7F, (byte)'E', (byte)'L', (byte)'F'])], splitName: "config.arm64_v8a");
+            WriteSyntheticApk(rArm32, "org.war.rich", "Rich Game", "2.0", 20, 24, 30, "", [], [], false,
+                [("lib/armeabi-v7a/libgame.so", [0x7F, (byte)'E', (byte)'L', (byte)'F'])], splitName: "config.armeabi_v7a");
+            WriteSyntheticApk(rEn, "org.war.rich", "Rich Game", "2.0", 20, 24, 30, "", [], [], false,
+                [("resources.arsc", [1, 2, 3, 4])], splitName: "config.en");
+            WriteSyntheticApk(rXhdpi, "org.war.rich", "Rich Game", "2.0", 20, 24, 30, "", [], [], false,
+                [("resources.arsc", [5, 6, 7, 8])], splitName: "config.xhdpi");
+            var richXapk = Path.Combine(tempDir, "rich.xapk");
+            using (var z = ZipFile.Open(richXapk, ZipArchiveMode.Create))
+            {
+                z.CreateEntryFromFile(rBase, "base.apk");
+                z.CreateEntryFromFile(rArm64, "config.arm64_v8a.apk");
+                z.CreateEntryFromFile(rArm32, "config.armeabi_v7a.apk");
+                z.CreateEntryFromFile(rEn, "config.en.apk");
+                z.CreateEntryFromFile(rXhdpi, "config.xhdpi.apk");
+                var mf = z.CreateEntry("manifest.json");
+                using (var ms = new StreamWriter(mf.Open()))
+                {
+                    ms.Write("""
+                        {"package_name":"org.war.rich","split_apks":[
+                          {"file":"base.apk","id":"base"},
+                          {"file":"config.arm64_v8a.apk","id":"config.arm64_v8a"},
+                          {"file":"config.armeabi_v7a.apk","id":"config.armeabi_v7a"},
+                          {"file":"config.en.apk","id":"config.en"},
+                          {"file":"config.xhdpi.apk","id":"config.xhdpi"}
+                        ]}
+                        """);
+                }
+            }
+            int extractTicks = 0;
+            string? richTemp = null;
+            var (richPkg, richErr) = SplitBundleHandler.PrepareForInstall(
+                richXapk, handler, logger,
+                onExtractProgress: (done, total, _) => { if (done > 0 && total > 0) extractTicks++; });
+            using (richPkg)
+            {
+                TestRunner.AssertTrue(richPkg is not null && richErr is null, $"Rich XAPK failed: {richErr}");
+                richTemp = richPkg!.TempDirectory;
+                TestRunner.AssertTrue(!richPkg.IsIncomplete, $"Rich XAPK should be complete, missing: {string.Join(", ", richPkg.MissingRequiredSplits)}");
+                TestRunner.AssertTrue(extractTicks > 0, "Extraction progress callback fired");
+                TestRunner.AssertEqual(4, richPkg.ApkPaths.Count, "Selected base + arm64 + en + xhdpi");
+                TestRunner.AssertTrue(richPkg.SplitParts.Any(p => p.Kind == SplitPartKind.Base && p.Included), "Base classified");
+                TestRunner.AssertTrue(richPkg.SplitParts.Any(p => p.Kind == SplitPartKind.Architecture && p.Qualifier == "arm64-v8a" && p.Included), "arm64-v8a included");
+                TestRunner.AssertTrue(richPkg.SplitParts.Any(p => p.Kind == SplitPartKind.Architecture && p.Qualifier == "armeabi-v7a" && !p.Included), "armeabi-v7a skipped");
+                TestRunner.AssertTrue(richPkg.SplitParts.Any(p => p.Kind == SplitPartKind.Language && p.Qualifier == "en" && p.Included), "Language split classified");
+                TestRunner.AssertTrue(richPkg.SplitParts.Any(p => p.Kind == SplitPartKind.Density && p.Qualifier == "xhdpi" && p.Included), "Density split classified");
+                TestRunner.AssertEqual("org.war.rich", richPkg.ManifestPackageName, "manifest.json package read");
+                var summary = richPkg.FormatSplitSummary();
+                TestRunner.AssertTrue(summary.Contains("base") && summary.Contains("arm64-v8a") && summary.Contains("density") && summary.Contains("language"),
+                    $"Summary unexpected: {summary}");
+            }
+            TestRunner.AssertTrue(string.IsNullOrEmpty(richTemp) || !Directory.Exists(richTemp), "Rich XAPK temp dir cleaned up");
+            Console.WriteLine("  OK: Full XAPK classification (base/abi/lang/density), manifest.json, progress, and cleanup");
+
+            // 14. Bundletool .apks layout (splits/base-master.apk, base-arm64_v8a.apk, base-en.apk, base-xxhdpi.apk)
+            var apksFile = Path.Combine(tempDir, "bundletool.apks");
+            var btXxhdpi = Path.Combine(richSrcDir, "base-xxhdpi.apk");
+            WriteSyntheticApk(btXxhdpi, "org.war.rich", "Rich Game", "2.0", 20, 24, 30, "", [], [], false,
+                [("resources.arsc", [9, 8, 7])], splitName: "config.xxhdpi");
+            using (var z = ZipFile.Open(apksFile, ZipArchiveMode.Create))
+            {
+                z.CreateEntryFromFile(rBase, "splits/base-master.apk");
+                z.CreateEntryFromFile(rArm64, "splits/base-arm64_v8a.apk");
+                z.CreateEntryFromFile(rEn, "splits/base-en.apk");
+                z.CreateEntryFromFile(btXxhdpi, "splits/base-xxhdpi.apk");
+            }
+            var (apksPkg, apksErr) = SplitBundleHandler.PrepareForInstall(apksFile, handler, logger);
+            using (apksPkg)
+            {
+                TestRunner.AssertTrue(apksPkg is not null && apksErr is null, $".apks failed: {apksErr}");
+                TestRunner.AssertTrue(!apksPkg!.IsIncomplete, ".apks bundle complete");
+                TestRunner.AssertEqual(4, apksPkg.ApkPaths.Count, ".apks selected 4 APKs");
+                TestRunner.AssertTrue(apksPkg.SplitParts.Any(p => p.Kind == SplitPartKind.Density && p.Qualifier == "xxhdpi"), "xxhdpi density classified");
+            }
+            Console.WriteLine("  OK: Bundletool .apks format extraction and classification");
+
+            // 15. Incomplete bundles: missing base.apk, missing density, missing language, missing manifest.json split
+            var noBaseXapk = Path.Combine(tempDir, "nobase.xapk");
+            using (var z = ZipFile.Open(noBaseXapk, ZipArchiveMode.Create))
+            {
+                z.CreateEntryFromFile(rArm64, "config.arm64_v8a.apk");
+            }
+            var (noBasePkg, noBaseErr) = SplitBundleHandler.PrepareForInstall(noBaseXapk, handler, logger);
+            TestRunner.AssertTrue(noBasePkg is null && noBaseErr!.Contains("base.apk", StringComparison.OrdinalIgnoreCase),
+                $"Expected missing base.apk error, got: {noBaseErr}");
+
+            var noDensityXapk = Path.Combine(tempDir, "nodensity.xapk");
+            using (var z = ZipFile.Open(noDensityXapk, ZipArchiveMode.Create))
+            {
+                z.CreateEntryFromFile(rBase, "base.apk");
+                z.CreateEntryFromFile(rArm64, "config.arm64_v8a.apk");
+                z.CreateEntryFromFile(rEn, "config.en.apk");
+            }
+            var (noDensPkg, _) = SplitBundleHandler.PrepareForInstall(noDensityXapk, handler, logger);
+            using (noDensPkg)
+            {
+                TestRunner.AssertTrue(noDensPkg is not null && noDensPkg.IsIncomplete, "Missing density split flagged incomplete");
+                TestRunner.AssertTrue(noDensPkg!.MissingRequiredSplits.Any(m => m.Contains("density", StringComparison.OrdinalIgnoreCase)),
+                    "Missing density split clearly identified");
+            }
+
+            var noLangXapk = Path.Combine(tempDir, "nolang.xapk");
+            using (var z = ZipFile.Open(noLangXapk, ZipArchiveMode.Create))
+            {
+                z.CreateEntryFromFile(rBase, "base.apk");
+                z.CreateEntryFromFile(rArm64, "config.arm64_v8a.apk");
+                z.CreateEntryFromFile(rXhdpi, "config.xhdpi.apk");
+            }
+            var (noLangPkg, _) = SplitBundleHandler.PrepareForInstall(noLangXapk, handler, logger);
+            using (noLangPkg)
+            {
+                TestRunner.AssertTrue(noLangPkg is not null && noLangPkg.IsIncomplete, "Missing language split flagged incomplete");
+                TestRunner.AssertTrue(noLangPkg!.MissingRequiredSplits.Any(m => m.Contains("language", StringComparison.OrdinalIgnoreCase)),
+                    "Missing language split clearly identified");
+            }
+
+            var manifestMissXapk = Path.Combine(tempDir, "manifestmiss.xapk");
+            using (var z = ZipFile.Open(manifestMissXapk, ZipArchiveMode.Create))
+            {
+                z.CreateEntryFromFile(rBase, "base.apk");
+                z.CreateEntryFromFile(rArm64, "config.arm64_v8a.apk");
+                z.CreateEntryFromFile(rEn, "config.en.apk");
+                z.CreateEntryFromFile(rXhdpi, "config.xhdpi.apk");
+                var mf = z.CreateEntry("manifest.json");
+                using var ms = new StreamWriter(mf.Open());
+                ms.Write("""{"package_name":"org.war.rich","split_apks":[{"file":"base.apk"},{"file":"config.missing_pack.apk"}]}""");
+            }
+            var (mfMissPkg, _) = SplitBundleHandler.PrepareForInstall(manifestMissXapk, handler, logger);
+            using (mfMissPkg)
+            {
+                TestRunner.AssertTrue(mfMissPkg is not null && mfMissPkg.IsIncomplete, "Missing manifest.json entry flagged incomplete");
+                TestRunner.AssertTrue(mfMissPkg!.MissingRequiredSplits.Any(m => m.Contains("config.missing_pack.apk", StringComparison.OrdinalIgnoreCase)),
+                    "Missing filename from manifest.json reported");
+            }
+            Console.WriteLine("  OK: Incomplete bundle detection (base/density/language/manifest.json)");
+
+            // 16. Bare split part opened directly without base.apk
+            var orphanDir = Path.Combine(tempDir, "orphan-split");
+            Directory.CreateDirectory(orphanDir);
+            var orphanPath = Path.Combine(orphanDir, "split_config.arm64_v8a.apk");
+            File.Copy(rArm64, orphanPath);
+            var (orphanPkg, orphanErr) = SplitBundleHandler.PrepareForInstall(orphanPath, handler, logger);
+            TestRunner.AssertTrue(orphanPkg is null && orphanErr!.Contains("base.apk", StringComparison.OrdinalIgnoreCase),
+                $"Expected missing base.apk message for orphan split, got: {orphanErr}");
+            Console.WriteLine("  OK: Orphan split APK part rejected with missing base.apk message");
+
+            // 17. Bundle extraction cancellation cleans up cleanly
+            using (var cancelExtract = new CancellationTokenSource())
+            {
+                cancelExtract.Cancel();
+                bool threwCancel = false;
+                try
+                {
+                    SplitBundleHandler.PrepareForInstall(richXapk, handler, logger, cancellationToken: cancelExtract.Token);
+                }
+                catch (OperationCanceledException)
+                {
+                    threwCancel = true;
+                }
+                TestRunner.AssertTrue(threwCancel, "Cancelled extraction threw OperationCanceledException");
+            }
+            Console.WriteLine("  OK: Bundle extraction cancellation handled safely");
+
+            // 18. FileAssociationManager covers .apk, .xapk, .apks, .apkm
+            var exts = FileAssociationManager.SupportedAssociations.Select(a => a.Extension).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            TestRunner.AssertTrue(exts.Contains(".apk") && exts.Contains(".xapk") && exts.Contains(".apks") && exts.Contains(".apkm"),
+                "All Android package extensions registered in FileAssociationManager");
+            Console.WriteLine("  OK: FileAssociationManager covers .apk, .xapk, .apks, .apkm");
         }
         finally
         {
